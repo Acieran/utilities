@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Мои утилиты</title>
+<style>
+    :root { color-scheme: dark; }
+    body {
+        margin: 0; min-height: 100vh; display: grid; place-items: center;
+        font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        background: #12141a; color: #e6e8ee;
+    }
+    main { width: min(680px, 92vw); }
+    h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+    p.hint { margin: 0 0 24px; color: #8b93a7; font-size: 13px; }
+    ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+    a.card {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 14px 16px; border: 1px solid #2a2f3d; border-radius: 12px;
+        background: #1b1e27; color: inherit; text-decoration: none;
+        transition: border-color .15s ease;
+    }
+    a.card:hover { border-color: #3c4256; }
+    .name { font-weight: 600; }
+    .desc { color: #8b93a7; font-size: 13px; }
+    .arrow { color: #7aa2ff; }
+</style>
+</head>
+<body>
+<main>
+    <h1>Мои утилиты</h1>
+    <p class="hint">Ссылки строятся от текущего домена — менять ничего не нужно.</p>
+    <ul id="links"></ul>
+</main>
+<script>
+    // Берём два последних сегмента: из logs.example.ru получится example.ru.
+    const base = location.hostname.split('.').slice(-2).join('.');
+    const services = [
+        { sub: 'kwork', name: 'kwork-agent', desc: 'заказы Kwork, скоры, черновики откликов' },
+        { sub: 'kuma',  name: 'Uptime Kuma', desc: 'проверки и алерты в Bark' },
+        { sub: 'logs',  name: 'Dozzle',     desc: 'логи контейнеров' },
+        { sub: 'bark',  name: 'Bark',       desc: 'сервер пушей для iPhone' },
+    ];
+    document.getElementById('links').innerHTML = services.map(s => {
+        const href = `https://${s.sub}.${base}`;
+        return `<li><a class="card" href="${href}">
+            <span><span class="name">${s.name}</span><br>
+                  <span class="desc">${s.desc}</span></span>
+            <span class="arrow">→</span></a></li>`;
+    }).join('');
+</script>
+</body>
+</html>

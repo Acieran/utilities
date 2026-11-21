@@ -1,0 +1,144 @@
+name: utilities
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-watchtower: &watchtower-enabled
+  com.centurylinklabs.watchtower.enable: "true"
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: caddy
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./sites:/srv:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [proxy]
+    depends_on:
+      - kwork-agent
+      - uptime-kuma
+      - bark-server
+      - dozzle
+    labels: *watchtower-enabled
+    logging: *default-logging
+
+  kwork-agent:
+    build:
+      context: ./services/kwork-agent
+    image: kwork-agent:local
+    container_name: kwork-agent
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: ${TZ:-Europe/Moscow}
+    volumes:
+      - kwork-data:/app/data
+      - ./stacks/kwork-agent/config/config.toml:/app/config.toml:ro
+      - ./stacks/kwork-agent/config/profile.toml:/app/profile.toml:ro
+    networks: [proxy, backend]
+    # Скан прерывается по SIGTERM между страницами, но запас на один HTTP-запрос
+    # и запись в БД оставляем с запасом.
+    stop_grace_period: 90s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys,urllib.request; resp=urllib.request.urlopen('http://127.0.0.1:8099/api/health', timeout=5); sys.exit(0 if resp.status==200 else 1)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 30s
+    # Обновления кода — только через deploy.sh: миграции схемы решает человек.
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    logging: *default-logging
+
+  bark-server:
+    # Свой Bark: данные и ключи у нас, наружу торчит только через Caddy.
+    image: finab/bark-server:latest
+    container_name: bark-server
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Moscow}
+      BARK_SERVER_ADDRESS: 0.0.0.0:8080
+      BARK_SERVER_DATA_DIR: /data
+    volumes:
+      - bark-data:/data
+    networks: [proxy, backend]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    labels: *watchtower-enabled
+    logging: *default-logging
+
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: uptime-kuma
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - kuma-data:/app/data
+    networks: [proxy, backend]
+    labels: *watchtower-enabled
+    logging: *default-logging
+
+  bark-bridge:
+    # Uptime Kuma не умеет Bark: принимаем его webhook и пересылаем пуш.
+    build:
+      context: ./services/bark-bridge
+    container_name: bark-bridge
+    restart: unless-stopped
+    environment:
+      BARK_URL: http://bark-server:8080/push
+      BARK_DEVICE_KEY: ${BARK_DEVICE_KEY:?BARK_DEVICE_KEY не задан в .env}
+      BARK_GROUP: kuma
+      TZ: ${TZ:-Europe/Moscow}
+    networks: [backend]
+    depends_on:
+      - bark-server
+    logging: *default-logging
+
+  dozzle:
+    image: amir20/dozzle:latest
+    container_name: dozzle
+    restart: unless-stopped
+    volumes:
+      # Только чтение: панель логов не должна уметь управлять контейнерами.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [proxy]
+    labels: *watchtower-enabled
+    logging: *default-logging
+
+  watchtower:
+    # Включается осознанно: docker compose --profile updates up -d
+    # Обновляет только сервисы с меткой watchtower.enable=true (третья сторона).
+    image: containrrr/watchtower:latest
+    container_name: watchtower
+    restart: unless-stopped
+    command: --label-enable --cleanup --interval 21600
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    profiles: ["updates"]
+    logging: *default-logging
+
+networks:
+  proxy:
+  backend:
+
+volumes:
+  caddy-data:
+  caddy-config:
+  kwork-data:
+  bark-data:
+  kuma-data:

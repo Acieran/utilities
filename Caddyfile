@@ -1,0 +1,60 @@
+# Caddy: единственная точка входа. TLS выпускается автоматически (Let's Encrypt),
+# при условии что 80/443 открыты и A-записи уже указывают на этот сервер.
+# Проверка синтаксиса: docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+{
+	email {$ACME_EMAIL}
+}
+
+# Общие заголовки для всех сайтов.
+(security) {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		-Server
+	}
+}
+
+# Лендинг со ссылками на сервисы.
+{$DOMAIN} {
+	import security
+	root * /srv
+	file_server
+}
+
+# Дашборд агента: статус, пауза, скан, тест пуша.
+kwork.{$DOMAIN} {
+	import security
+	basic_auth {
+		{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+	}
+	reverse_proxy kwork-agent:8099
+}
+
+# Uptime Kuma: проверки и алерты.
+kuma.{$DOMAIN} {
+	import security
+	basic_auth {
+		{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+	}
+	reverse_proxy uptime-kuma:3001
+}
+
+# Логи всех контейнеров.
+logs.{$DOMAIN} {
+	import security
+	basic_auth {
+		{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+	}
+	reverse_proxy dozzle:8080
+}
+
+# Bark: сюда стучится приложение Bark на телефоне, поэтому basic auth не ставим —
+# iOS-клиент его не умеет. Секрет здесь — device_key, а не логин.
+# Остаточный риск: зарегистрировать чужое устройство на нашем сервере теоретически
+# может любой, кто знает адрес; вреда это не наносит (пуши уходят только владельцу
+# ключа), но при желании закрой маршрут по IP или вынеси на отдельный поддомен с mTLS.
+bark.{$DOMAIN} {
+	import security
+	reverse_proxy bark-server:8080
+}
