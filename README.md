@@ -29,6 +29,7 @@ git clone <kwork-agent-url> services/kwork-agent
 Подробно — [docs/RUNBOOK.md](docs/RUNBOOK.md). Почему такие инструменты и сколько
 нужно железа — [docs/SIZING.md](docs/SIZING.md). Восстановление с нуля —
 [docs/DR.md](docs/DR.md).
+Бэклог платформы (что чинить) — [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Слои и правила
 
