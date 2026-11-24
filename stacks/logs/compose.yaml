@@ -1,0 +1,28 @@
+name: utilities-logs
+
+# Просмотр логов всех контейнеров. Сокет только на чтение.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  dozzle:
+    image: amir20/dozzle:latest
+    container_name: dozzle
+    restart: unless-stopped
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${DOZZLE_PORT:-18080}:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [utilities]
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+    logging: *default-logging
+
+networks:
+  utilities:
+    external: true
+    name: utilities-net

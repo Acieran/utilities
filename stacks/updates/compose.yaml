@@ -1,0 +1,23 @@
+name: utilities-updates
+
+# Необязательный стек автообновления сторонних образов.
+# Запускается отдельно и только по решению человека:
+#   ./scripts/stack.sh updates up
+# Обновляет контейнеры с меткой watchtower.enable=true (bark, kuma, dozzle).
+# kwork-agent намеренно помечен false — его обновляет только stack.sh update.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  watchtower:
+    image: containrrr/watchtower:latest
+    container_name: watchtower
+    restart: unless-stopped
+    command: --label-enable --cleanup --interval 21600
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    logging: *default-logging

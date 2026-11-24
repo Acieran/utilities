@@ -81,15 +81,30 @@ docker exec <caddy> caddy hash-password --plaintext 'мойпароль'
 Если `caddy version` показывает **< 2.8**, поставь `CADDY_AUTH_DIRECTIVE=basicauth`,
 иначе в 2.8+ — `basic_auth` (по умолчанию).
 
-## 4. Поднять стек
+## 4. Поднять стеки
+
+Каждый компонент — отдельный стек. Порядок важен только для Bark: мост
+мониторинга ходит в `bark-server` по общей сети.
+
+```bash
+./scripts/network.sh              # общая сеть utilities-net (идемпотентно)
+./scripts/stack.sh bark up
+./scripts/stack.sh kwork-agent up
+./scripts/stack.sh monitoring up
+./scripts/stack.sh logs up
+./scripts/stack.sh landing up
+```
+
+Или всё сразу, в правильном порядке:
 
 ```bash
 ./scripts/deploy.sh
 ```
 
-Скрипт проверяет `docker compose config`, собирает образ, чинит права на томе
-данных (UID 10001), поднимает стек и ждёт `healthy`. Все порты — только на
-`127.0.0.1`, наружу ничего не публикуется.
+Скрипт создаёт сеть, обновляет стеки по очереди, проверяет `healthy` у агента и
+доступность портов. Все порты — только на `127.0.0.1` (или `BIND_HOST`).
+
+Права на том данных чинятся при `up` стека kwork-agent (UID 10001 внутри).
 
 Проверка без Caddy:
 
@@ -128,6 +143,29 @@ sudo systemctl reload caddy
 конфликтует с чужими), перечисляет пять сайтов и ничего больше не меняет.
 
 Убрать стек из Caddy: удалить `import`-строку и `utilities.caddy`, перезагрузить.
+
+## 5а. Управление компонентами
+
+```bash
+./scripts/status.sh                 # что развёрнуто: стеки, контейнеры, health, тома
+./scripts/status.sh --ports         # плюс проверка, что каждый порт отвечает
+
+./scripts/stack.sh <name> update    # обновить один компонент
+./scripts/stack.sh <name> down      # остановить (тома сохраняются)
+./scripts/stack.sh <name> restart
+./scripts/stack.sh <name> logs
+./scripts/stack.sh <name> ps
+./scripts/stack.sh <name> exec python -m kwork_agent status
+```
+
+Стеки: `kwork-agent`, `bark`, `monitoring` (Kuma + мост), `logs`, `landing`,
+`updates` (watchtower, включается только вручную).
+
+Остановить мониторинг, чтобы не слал алерты, не трогая агента:
+
+```bash
+./scripts/stack.sh monitoring down
+```
 
 ## 6. Свой Bark
 
@@ -190,6 +228,7 @@ sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 | порт 18099 занят | чужой сервис слушает loopback | сменить `AGENT_PORT` и перегенерировать Caddy |
 | «404» на поддомене | DNS ещё не разошёлся | `dig kwork.<домен>` |
 | TLS не выпускается | ACME на существующем Caddy | `journalctl -u caddy -n 100` (или `docker logs <caddy>`) |
+| пуши не доходят, Kuma «UP» | стек bark не поднят или сеть не общая | `./scripts/stack.sh bark up`, `./scripts/network.sh`, затем `./scripts/stack.sh monitoring restart` |
 | Kwork отдаёт 403 | IP датацентра | прокси либо скан с домашней машины |
 | удалённый Caddy получает connection refused | `BIND_HOST=127.0.0.1` при Caddy на другом хосте | задать приватный IP в `BIND_HOST` и перезапустить стек |
 

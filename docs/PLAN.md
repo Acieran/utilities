@@ -25,8 +25,11 @@
 - все сервисы публикуются только на `127.0.0.1:<порт>`;
 - в существующий Caddy добавляется **один** фрагмент
   (`import /etc/caddy/conf.d/utilities.caddy`) с пятью сайтами;
-- стек живёт отдельным compose-проектом в своём каталоге и не смешивается с
-  чужими конфигами, сетями и томами.
+- каждый компонент — **отдельный стек** (`stacks/<name>/compose.yaml`, свой
+  compose-проект `utilities-<name>`), а не один общий compose: обновление Bark
+  не трогает агента, падение мониторинга не роняет сканер;
+- стеки связаны только общей сетью `utilities-net` и фиксированными именами
+  контейнеров/томов — это позволяет запускать, ронять и обновлять их по одному.
 
 ## 3. Архитектура
 
@@ -38,9 +41,15 @@
    ├── bark.домен  → 127.0.0.1:18081
    └── домен       → 127.0.0.1:18082 (лендинг)
 
-стек utilities (своя сеть stack):
-   kwork-agent, bark-server, uptime-kuma, bark-bridge, dozzle, landing
-   внутренние связи по именам: kwork-agent → bark-server:8080/push
+стеки (каждый — свой compose-проект, общая сеть utilities-net):
+   bark:         bark-server
+   kwork-agent:  kwork-agent
+   monitoring:   uptime-kuma + bark-bridge
+   logs:         dozzle
+   landing:      nginx
+   updates:      watchtower (по требованию)
+   связи по именам: kwork-agent → bark-server:8080/push;
+                    uptime-kuma → kwork-agent:8099/api/health
 ```
 
 Правила: наружу виден только Caddy; порты сервисов слушают loopback; состояние в
@@ -51,6 +60,7 @@
 | Слой | Выбор | Альтернативы и почему не они |
 |---|---|---|
 | Вход/TLS | **существующий Caddy** | свой Caddy в стеке — конфликт за 80/443 и два владельца сертификатов; nginx/Traefik — переучивать чужой конфиг |
+| Разбиение | отдельный стек на компонент | один общий compose — любое обновление требует перезапуска всех; в k8s — оверхед без выигрыша |
 | Оркестрация | Docker Compose, отдельный проект | k8s/k3s — control plane без выигрыша на одной машине; systemd+venv — хуже переносимость |
 | Мониторинг | Uptime Kuma | Gatus — легче, но без UI; Prometheus+Grafana — 3 контейнера ради `curl`; SaaS — данные наружу |
 | Логи | Dozzle (`docker.sock:ro`) | Portainer/Dockge — сокет на запись = root хосту и второй источник правды |
@@ -65,7 +75,7 @@
 | M0 | сервер с Caddy, домен, A-записи | ⏳ за человеком |
 | M1 | `preflight.sh` (только чтение) + `bootstrap.sh` (только docker, без ломки чужого) | ✅ скрипты готовы |
 | M2 | контейнеризация kwork-agent: `/api/health`, `/api/ready`, backup | ✅ 115 тестов |
-| M3 | compose с loopback-портами, отдельный проект | ✅ `compose config` проходит |
+| M3 | раздельные стеки `stacks/*/compose.yaml` на loopback-портах + `network.sh` | ✅ 6 стеков, `config` проходит |
 | M4 | фрагмент Caddyfile + `caddy-config.sh` (генерация, валидация, установка) | ✅ `caddy validate` на сгенерированном |
 | M5 | Bark, Kuma, bark-bridge | ✅ мост (13 тестов); ⏳ визард на сервере |
 | M6 | бэкапы и restore drill | ✅ скрипты; ⏳ drill на данных |
@@ -87,6 +97,7 @@
 | Caddy в контейнере, а не на хосте | `UPSTREAM_HOST=host.docker.internal` (см. вердикт `preflight.sh`) |
 | Caddy на другом сервере | `BIND_HOST` = приватный IP, `UPSTREAM_HOST` = он же; сеть WireGuard/Tailscale |
 | Порт 18099 занят чужим сервисом | порты вынесены в `.env`, проверяются preflight |
+| Кросс-стековая зависимость (мост без Bark) | порядок в `deploy.sh`: bark → kwork-agent → monitoring; пуши просто не доставляются, пока Bark не поднят |
 | Kwork 403 с IP датацентра | прокси либо скан с домашней машины |
 | Провайдер режет APNs | вернуть `endpoint` на `api.day.app` одной строкой |
 | Потеря `.env` | восстановить из менеджера паролей; данные не страдают |

@@ -1,0 +1,49 @@
+name: utilities-kwork-agent
+
+# Отдельный стек: приложение живёт своей жизнью, обновляется и падает независимо
+# от Bark, мониторинга и логов. Общая сеть utilities-net создаётся network.sh.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  kwork-agent:
+    build:
+      context: ../../services/kwork-agent
+    image: kwork-agent:local
+    container_name: kwork-agent
+    restart: unless-stopped
+    env_file: ../../.env
+    environment:
+      TZ: ${TZ:-Europe/Moscow}
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${AGENT_PORT:-18099}:8099"
+    volumes:
+      - kwork-data:/app/data
+      - ./config/config.toml:/app/config.toml:ro
+      - ./config/profile.toml:/app/profile.toml:ro
+    networks: [utilities]
+    stop_grace_period: 90s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys,urllib.request; resp=urllib.request.urlopen('http://127.0.0.1:8099/api/health', timeout=5); sys.exit(0 if resp.status==200 else 1)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 30s
+    # Обновления кода — только через stack.sh update: миграции решает человек.
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    logging: *default-logging
+
+networks:
+  utilities:
+    external: true
+    name: utilities-net
+
+volumes:
+  # Явное имя: стабильно при пересоздании стека и удобно для backup/restore.
+  kwork-data:
+    name: kwork-data

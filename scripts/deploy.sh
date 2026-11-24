@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Идемпотентный деплой стека. Входом (Caddy, 80/443) НЕ управляет:
-# сервисы публикуются на 127.0.0.1, сайты подключаются отдельно.
+# Поднять/обновить ВСЕ стеки разом. Каждый стек при этом остаётся отдельным
+# compose-проектом: упасть, обновиться или остановиться он может сам.
 # Запуск: ./scripts/deploy.sh
 set -euo pipefail
-cd "$(dirname "$0")/.."
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "${ROOT}"
 
 say() { printf '\n==> %s\n' "$1"; }
 die() { printf '! %s\n' "$1" >&2; exit 1; }
@@ -20,38 +21,19 @@ set +a
 : "${DOMAIN:?DOMAIN не задан в .env}"
 : "${BARK_DEVICE_KEY:?BARK_DEVICE_KEY не задан в .env}"
 AGENT_PORT="${AGENT_PORT:-18099}"
+BIND_HOST="${BIND_HOST:-127.0.0.1}"
 
-say "предварительная проверка конфигурации"
-if ! docker compose config -q 2>/tmp/compose-check.txt; then
-    cat /tmp/compose-check.txt >&2
-    die "docker compose config не прошёл"
-fi
-echo "  compose config: OK"
+say "общая сеть"
+./scripts/network.sh
 
-say "код приложения"
-if [[ -d services/kwork-agent/.git ]]; then
-    git -C services/kwork-agent pull --ff-only
-else
-    : "${KWORK_AGENT_REPO:?KWORK_AGENT_REPO не задан — нечего клонировать}"
-    git clone "${KWORK_AGENT_REPO}" services/kwork-agent
-fi
+# Порядок важен: bark нужен мосту мониторинга; остальные независимы.
+say "стеки"
+for stack in bark kwork-agent monitoring logs landing; do
+    echo "--- ${stack}"
+    ./scripts/stack.sh "${stack}" update
+done
 
-say "сборка образа kwork-agent"
-docker compose build kwork-agent
-
-say "права на том данных (UID 10001 внутри контейнера)"
-docker compose run --rm --no-deps --user root --entrypoint sh kwork-agent \
-    -c 'chown -R 10001:10001 /app/data' >/dev/null
-
-say "сторонние образы"
-docker compose pull --ignore-buildable 2>/dev/null || true
-
-say "запуск"
-# --remove-orphans намеренно не используем: он снесёт watchtower,
-# когда профиль updates не активен.
-docker compose up -d --build
-
-say "ожидание health"
+say "ожидание health kwork-agent"
 for _ in $(seq 1 45); do
     status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' kwork-agent 2>/dev/null || echo missing)
     [[ "${status}" == "healthy" ]] && break
@@ -59,12 +41,12 @@ for _ in $(seq 1 45); do
 done
 if [[ "${status}" != "healthy" ]]; then
     echo "! kwork-agent не стал healthy (${status}); последние строки лога:" >&2
-    docker compose logs --tail=50 kwork-agent >&2 || true
+    docker logs --tail=50 kwork-agent >&2 || true
     exit 1
 fi
-echo "  kwork-agent: healthy"
+echo "  healthy"
 
-say "проверка loopback-портов"
+say "проверка доступности"
 check_url() {
     local url="$1" name="$2"
     if curl -fsS -m 5 -o /dev/null "${url}" 2>/dev/null; then
@@ -73,28 +55,21 @@ check_url() {
         echo "  ! ${name}: не отвечает (${url})"
     fi
 }
-check_url "http://127.0.0.1:${AGENT_PORT}/api/health" "kwork-agent ${AGENT_PORT}"
-check_url "http://127.0.0.1:${BARK_PORT:-18081}/healthz" "bark-server ${BARK_PORT:-18081}"
+check_url "http://${BIND_HOST}:${AGENT_PORT}/api/health" "kwork-agent"
+check_url "http://${BIND_HOST}:${BARK_PORT:-18081}/healthz" "bark-server"
 
-say "состояние"
-docker compose ps
+say "текущее состояние"
+./scripts/status.sh
 
 cat <<EOF
 
-Стек поднят. Он НЕ трогает Caddy и 80/443: всё живёт на 127.0.0.1.
+Стеки подняты. Вход по-прежнему не наш: всё слушает ${BIND_HOST}.
 
-Следующий шаг — подключить сайты к существующему Caddy:
-  ./scripts/caddy-config.sh              # сгенерировать и показать инструкции
-  ./scripts/caddy-config.sh --install    # установить и перезагрузить Caddy
+Если Caddy ещё не настроен:
+  ./scripts/caddy-config.sh              # сгенерировать фрагмент
+  ./scripts/caddy-config.sh --install    # записать в существующий Caddy
 
-Адреса (после настройки Caddy и DNS):
-  https://kwork.${DOMAIN}   дашборд агента
-  https://kuma.${DOMAIN}    мониторинг
-  https://logs.${DOMAIN}    логи
-  https://bark.${DOMAIN}    свой Bark
-  https://${DOMAIN}         лендинг
-
-Проверка без Caddy:  curl -fsS http://127.0.0.1:${AGENT_PORT}/api/health
-Логи:                docker compose logs -f --tail=50 kwork-agent
-Бэкап:               ./scripts/backup.sh
+Дальше по компонентам:
+  ./scripts/stack.sh <stack> update|down|logs|ps
+  ./scripts/status.sh --ports            # что живо прямо сейчас
 EOF

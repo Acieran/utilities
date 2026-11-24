@@ -7,7 +7,7 @@
 
 | Что | Где хранится | Как восстановить |
 |---|---|---|
-| `compose.yaml`, `caddy/utilities.caddy.tmpl`, конфиги | git (этот репозиторий) | `git clone` |
+| `stacks/*/compose.yaml`, `caddy/utilities.caddy.tmpl`, конфиги | git (этот репозиторий) | `git clone` |
 | фрагмент Caddy на хосте | генерируется из `.env` | `./scripts/caddy-config.sh --install` |
 | код приложения | git (репозиторий `kwork-agent`) | `deploy.sh` клонирует |
 | секреты (`.env`) | менеджер паролей | скопировать и `chmod 600` |

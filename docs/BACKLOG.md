@@ -11,7 +11,7 @@
 
 | ID | P | Тип | Что | Статус |
 |---|---|---|---|---|
-| PF-1 | P0 | bug | `restic init` не выполняется — первый бэкап падает | открыт |
+| PF-1 | P0 | bug | `restic init` не выполняется — первый бэкап падает | **закрыт** |
 | PF-2 | P1 | bug | Теги `latest` у bark-server/dozzle/watchtower/nginx | открыт |
 | PF-3 | P1 | feature | Нет лимитов ресурсов и read-only rootfs | открыт |
 | PF-4 | P1 | feature | Бэкап не автоматизирован (нет таймера) | открыт |
@@ -22,6 +22,8 @@
 | PF-9 | P2 | feature | Нет healthcheck у kuma/dozzle | открыт |
 | PF-10 | P3 | docs | Мониторы Kuma настраиваются руками | открыт |
 | PF-11 | P3 | feature | Алерт по диску и памяти хоста | открыт |
+| PF-12 | P2 | bug | Кросс-стековые зависимости не выражены: мост упадёт без Bark | открыт |
+| PF-13 | P3 | feature | `status.sh` не знает о «чужих» стеках хоста | открыт |
 
 **Снято:** healthcheck Caddy (не наш сервис), собственный Caddy в compose,
 `ACME_EMAIL` (сертификатами владеет хост).
@@ -30,17 +32,12 @@
 
 ## P0
 
-### PF-1 · Первый `restic backup` падает: репозиторий не инициализирован
+### PF-1 · Первый `restic backup` падает: репозиторий не инициализирован  ✅ закрыт
 
 `scripts/backup.sh` делает `restic backup` и `forget --prune`, но нигде нет
 `restic init`. На новом хранилище скрипт упадёт с «repository is not initialized».
 
-**Сделать:**
-
-```bash
-docker run --rm -e RESTIC_REPOSITORY -e RESTIC_PASSWORD restic/restic snapshots >/dev/null 2>&1 \
-  || docker run --rm -e RESTIC_REPOSITORY -e RESTIC_PASSWORD restic/restic init
-```
+**Сделано:** `backup.sh` пробует `restic snapshots` и при неудаче делает `restic init`.
 
 **Приёмка.** На пустом бакете `./scripts/backup.sh` создаёт репозиторий и снимок.
 
@@ -143,3 +140,25 @@ Kuma следит за URL, но не за `df`. Хост общий с чужи
 диска заденет всех.
 
 **Сделать.** Cron-скрипт `df/free` → webhook `bark-bridge`, либо push-монитор Kuma.
+
+### PF-12 · Кросс-стековые зависимости не выражены
+
+`bark-bridge` из стека `monitoring` ходит в `bark-server` из стека `bark`.
+Compose не умеет `depends_on` между проектами: если Bark не поднят, мост
+стартует и молча не доставляет пуши (в логах — ошибки соединения).
+
+**Сделать.** `deploy.sh` уже соблюдает порядок, но стоит добавить проверку:
+перед `monitoring up` убедиться, что `bark-server` отвечает на `/healthz`, иначе
+предупредить. Плюс healthcheck у `bark-bridge` (сейчас его нет).
+
+**Приёмка.** `./scripts/stack.sh monitoring up` без Bark печатает предупреждение,
+а не «всё ок».
+
+### PF-13 · `status.sh` не показывает чужие стеки
+
+Скрипт фильтрует по нашим меткам (`utilities-*`), поэтому в обзоре не видно
+соседей по хосту. Для общего хоста полезно понимать, что ещё запущено и не
+заняты ли порты, которые мы планируем.
+
+**Сделать.** Флаг `--all`: показать все compose-проекты хоста (без наших
+фильтров) и пометить чужие.

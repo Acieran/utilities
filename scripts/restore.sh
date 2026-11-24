@@ -16,22 +16,31 @@ if [[ "$(cd "$(dirname "${ARCHIVE}")" && pwd)" != "$(pwd)/backups" ]]; then
     cp "${ARCHIVE}" "backups/${BASE}"
 fi
 
-say "остановка агента"
-docker compose stop kwork-agent
+# Образ должен быть собран (стек kwork-agent хотя бы раз поднимался).
+docker image inspect kwork-agent:local >/dev/null 2>&1 || {
+    echo "! нет образа kwork-agent:local — сначала ./scripts/stack.sh kwork-agent update" >&2
+    exit 1
+}
 
-say "восстановление"
-docker compose run --rm --no-deps --user root \
+say "остановка агента"
+docker stop kwork-agent >/dev/null 2>&1 || true
+
+say "восстановление в том kwork-data"
+# Отдельный контейнер, именованный том и права обратно на UID 10001.
+docker run --rm --user root \
+    -v kwork-data:/data \
     -v "${PWD}/backups:/backup:ro" \
-    --entrypoint sh kwork-agent -c \
-    "python -m kwork_agent restore --from '/backup/${BASE}' --force && chown -R 10001:10001 /app/data"
+    --entrypoint sh kwork-agent:local -c \
+    "python -m kwork_agent restore --from '/backup/${BASE}' --force --to /data/kwork.db \
+     && chown -R 10001:10001 /data"
 
 say "запуск"
-docker compose start kwork-agent
+docker start kwork-agent >/dev/null
 sleep 5
 
 say "проверка"
-docker compose exec -T kwork-agent python -m kwork_agent status | head -12
+docker exec -T kwork-agent python -m kwork_agent status | head -12
 
 echo
 echo "Сверь число заказов с манифестом бэкапа:"
-echo "  docker compose exec -T kwork-agent sh -c 'tar xzOf /app/data/backups/${BASE} manifest.json'"
+echo "  docker run --rm -v kwork-data:/data alpine:3.20 sh -c 'tar xzOf /data/backups/${BASE} manifest.json'"

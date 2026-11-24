@@ -1,0 +1,48 @@
+name: utilities-monitoring
+
+# Мониторинг и мост в Bark. Отдельный стек: падение мониторинга не мешает агенту.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: uptime-kuma
+    restart: unless-stopped
+    env_file: ../../.env
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${KUMA_PORT:-13001}:3001"
+    volumes:
+      - kuma-data:/app/data
+    networks: [utilities]
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+    logging: *default-logging
+
+  bark-bridge:
+    # Uptime Kuma не умеет Bark: webhook → пуш. Ходит в bark-server по общей сети,
+    # поэтому стек bark должен быть поднят (иначе пуши просто не доставятся).
+    build:
+      context: ../../services/bark-bridge
+    container_name: bark-bridge
+    restart: unless-stopped
+    environment:
+      BARK_URL: http://bark-server:8080/push
+      BARK_DEVICE_KEY: ${BARK_DEVICE_KEY:?BARK_DEVICE_KEY не задан в .env}
+      BARK_GROUP: kuma
+      TZ: ${TZ:-Europe/Moscow}
+    networks: [utilities]
+    logging: *default-logging
+
+networks:
+  utilities:
+    external: true
+    name: utilities-net
+
+volumes:
+  kuma-data:
+    name: kuma-data
