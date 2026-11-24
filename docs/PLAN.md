@@ -85,6 +85,7 @@
 | Конфликт с чужим Caddy при установке фрагмента | только отдельный файл + `import`, бэкап основного конфига, `caddy validate` до reload |
 | Caddy старше 2.8 | `CADDY_AUTH_DIRECTIVE=basicauth` |
 | Caddy в контейнере, а не на хосте | `UPSTREAM_HOST=host.docker.internal` (см. вердикт `preflight.sh`) |
+| Caddy на другом сервере | `BIND_HOST` = приватный IP, `UPSTREAM_HOST` = он же; сеть WireGuard/Tailscale |
 | Порт 18099 занят чужим сервисом | порты вынесены в `.env`, проверяются preflight |
 | Kwork 403 с IP датацентра | прокси либо скан с домашней машины |
 | Провайдер режет APNs | вернуть `endpoint` на `api.day.app` одной строкой |

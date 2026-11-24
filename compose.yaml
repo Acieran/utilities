@@ -24,8 +24,9 @@ services:
     environment:
       TZ: ${TZ:-Europe/Moscow}
     ports:
-      # Только loopback: снаружи порт не виден, доступ идёт через Caddy.
-      - "127.0.0.1:${AGENT_PORT:-18099}:8099"
+      # По умолчанию только loopback: снаружи не видно, доступ через Caddy.
+      # BIND_HOST меняется, если Caddy живёт на другом сервере (см. RUNBOOK §11).
+      - "${BIND_HOST:-127.0.0.1}:${AGENT_PORT:-18099}:8099"
     volumes:
       - kwork-data:/app/data
       - ./stacks/kwork-agent/config/config.toml:/app/config.toml:ro
@@ -52,7 +53,7 @@ services:
       BARK_SERVER_ADDRESS: 0.0.0.0:8080
       BARK_SERVER_DATA_DIR: /data
     ports:
-      - "127.0.0.1:${BARK_PORT:-18081}:8080"
+      - "${BIND_HOST:-127.0.0.1}:${BARK_PORT:-18081}:8080"
     volumes:
       - bark-data:/data
     networks: [stack]
@@ -71,7 +72,7 @@ services:
     restart: unless-stopped
     env_file: .env
     ports:
-      - "127.0.0.1:${KUMA_PORT:-13001}:3001"
+      - "${BIND_HOST:-127.0.0.1}:${KUMA_PORT:-13001}:3001"
     volumes:
       - kuma-data:/app/data
     networks: [stack]
@@ -99,7 +100,7 @@ services:
     container_name: dozzle
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${DOZZLE_PORT:-18080}:8080"
+      - "${BIND_HOST:-127.0.0.1}:${DOZZLE_PORT:-18080}:8080"
     volumes:
       # Только чтение: панель логов не должна уметь управлять контейнерами.
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -113,7 +114,7 @@ services:
     container_name: utilities-landing
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${LANDING_PORT:-18082}:80"
+      - "${BIND_HOST:-127.0.0.1}:${LANDING_PORT:-18082}:80"
     volumes:
       - ./sites:/usr/share/nginx/html:ro
     networks: [stack]

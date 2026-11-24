@@ -85,7 +85,8 @@ docker run --rm -e RESTIC_REPOSITORY -e RESTIC_PASSWORD restic/restic snapshots 
 
 Сделано: `docker compose config -q` перед сборкой. Осталось: `BASIC_AUTH_HASH`
 начинается с `$2`, `DOMAIN` без `http://`, порты из `.env` не заняты чужими
-процессами (сейчас это знает только `preflight.sh`).
+процессами (сейчас это знает только `preflight.sh`); предупреждение, если
+`BIND_HOST=0.0.0.0` без ограничения по IP.
 
 **Приёмка.** Каждая ошибка — понятное сообщение до сборки образа.
 
