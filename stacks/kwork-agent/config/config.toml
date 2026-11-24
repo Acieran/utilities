@@ -30,7 +30,7 @@ timeout_seconds = 25
 [scoring]
 profile_path = "profile.toml"
 notify_threshold = 55          # с какого скора присылать уведомление
-autodraft_threshold = 75       # с какого скора готовить черновик автоматически
+autodraft_threshold = 99       # с какого скора готовить черновик автоматически
 preferred_categories = [11, 37, 38, 39, 40, 41]
 penalize_offer_overflow = 25   # штраф, если откликов уже больше N
 price_min = 5000

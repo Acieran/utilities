@@ -1,5 +1,9 @@
 name: utilities
 
+# Стек НЕ управляет входом: на хосте уже есть Caddy, он держит 80/443.
+# Мы публикуем сервисы только на loopback, а Caddy проксирует к ним.
+# Конфиг сайтов для чужого Caddy генерируется: ./scripts/caddy-config.sh
+
 x-logging: &default-logging
   driver: json-file
   options:
@@ -10,29 +14,6 @@ x-watchtower: &watchtower-enabled
   com.centurylinklabs.watchtower.enable: "true"
 
 services:
-  caddy:
-    image: caddy:2.8-alpine
-    container_name: caddy
-    restart: unless-stopped
-    env_file: .env
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./sites:/srv:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    networks: [proxy]
-    depends_on:
-      - kwork-agent
-      - uptime-kuma
-      - bark-server
-      - dozzle
-    labels: *watchtower-enabled
-    logging: *default-logging
-
   kwork-agent:
     build:
       context: ./services/kwork-agent
@@ -42,13 +23,14 @@ services:
     env_file: .env
     environment:
       TZ: ${TZ:-Europe/Moscow}
+    ports:
+      # Только loopback: снаружи порт не виден, доступ идёт через Caddy.
+      - "127.0.0.1:${AGENT_PORT:-18099}:8099"
     volumes:
       - kwork-data:/app/data
       - ./stacks/kwork-agent/config/config.toml:/app/config.toml:ro
       - ./stacks/kwork-agent/config/profile.toml:/app/profile.toml:ro
-    networks: [proxy, backend]
-    # Скан прерывается по SIGTERM между страницами, но запас на один HTTP-запрос
-    # и запись в БД оставляем с запасом.
+    networks: [stack]
     stop_grace_period: 90s
     healthcheck:
       test: ["CMD", "python", "-c", "import sys,urllib.request; resp=urllib.request.urlopen('http://127.0.0.1:8099/api/health', timeout=5); sys.exit(0 if resp.status==200 else 1)"]
@@ -62,7 +44,6 @@ services:
     logging: *default-logging
 
   bark-server:
-    # Свой Bark: данные и ключи у нас, наружу торчит только через Caddy.
     image: finab/bark-server:latest
     container_name: bark-server
     restart: unless-stopped
@@ -70,9 +51,11 @@ services:
       TZ: ${TZ:-Europe/Moscow}
       BARK_SERVER_ADDRESS: 0.0.0.0:8080
       BARK_SERVER_DATA_DIR: /data
+    ports:
+      - "127.0.0.1:${BARK_PORT:-18081}:8080"
     volumes:
       - bark-data:/data
-    networks: [proxy, backend]
+    networks: [stack]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 60s
@@ -87,9 +70,11 @@ services:
     container_name: uptime-kuma
     restart: unless-stopped
     env_file: .env
+    ports:
+      - "127.0.0.1:${KUMA_PORT:-13001}:3001"
     volumes:
       - kuma-data:/app/data
-    networks: [proxy, backend]
+    networks: [stack]
     labels: *watchtower-enabled
     logging: *default-logging
 
@@ -104,7 +89,7 @@ services:
       BARK_DEVICE_KEY: ${BARK_DEVICE_KEY:?BARK_DEVICE_KEY не задан в .env}
       BARK_GROUP: kuma
       TZ: ${TZ:-Europe/Moscow}
-    networks: [backend]
+    networks: [stack]
     depends_on:
       - bark-server
     logging: *default-logging
@@ -113,16 +98,35 @@ services:
     image: amir20/dozzle:latest
     container_name: dozzle
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:${DOZZLE_PORT:-18080}:8080"
     volumes:
       # Только чтение: панель логов не должна уметь управлять контейнерами.
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks: [proxy]
+    networks: [stack]
     labels: *watchtower-enabled
+    logging: *default-logging
+
+  landing:
+    # Статическая страница со ссылками; отдаётся через тот же Caddy.
+    image: nginx:1.27-alpine
+    container_name: utilities-landing
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LANDING_PORT:-18082}:80"
+    volumes:
+      - ./sites:/usr/share/nginx/html:ro
+    networks: [stack]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
     logging: *default-logging
 
   watchtower:
     # Включается осознанно: docker compose --profile updates up -d
-    # Обновляет только сервисы с меткой watchtower.enable=true (третья сторона).
+    # Обновляет только сервисы с меткой watchtower.enable=true.
     image: containrrr/watchtower:latest
     container_name: watchtower
     restart: unless-stopped
@@ -133,12 +137,10 @@ services:
     logging: *default-logging
 
 networks:
-  proxy:
-  backend:
+  # Одна внутренняя сеть: сервисы видят друг друга по именам, наружу не ходят.
+  stack:
 
 volumes:
-  caddy-data:
-  caddy-config:
   kwork-data:
   bark-data:
   kuma-data:

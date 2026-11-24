@@ -1,118 +1,94 @@
 #!/usr/bin/env bash
-# Первичная настройка пустого VPS (Ubuntu 22.04/24.04).
-# Запуск от root:  bash scripts/bootstrap.sh
-# Переменные: DEPLOY_USER (по умолчанию deploy), SSH_PORT (по умолчанию 22).
+# Подготовка НЕПУСТОГО хоста: только то, чего может не хватать.
+# Ничего чужого не ломает: не трогает Caddy, firewall, swap, часовой пояс,
+# SSH и уже запущенные контейнеры — только проверяет и сообщает.
+#
+# Запуск: bash scripts/bootstrap.sh   (sudo нужен только для установки Docker)
 set -euo pipefail
 
-DEPLOY_USER="${DEPLOY_USER:-deploy}"
-SSH_PORT="${SSH_PORT:-22}"
-
-if [[ ${EUID} -ne 0 ]]; then
-    echo "! Нужен root: sudo bash $0" >&2
-    exit 1
-fi
-
 say() { printf '\n==> %s\n' "$1"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+warn() { printf '  ! %s\n' "$1"; }
 
-say "пакеты"
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq ca-certificates curl gnupg git ufw fail2ban jq unattended-upgrades
+say "система"
+. /etc/os-release 2>/dev/null || true
+echo "  ${PRETTY_NAME:-неизвестно}, $(uname -r)"
+echo "  пользователь: $(id -un)"
 
-say "часовой пояс"
-timedatectl set-timezone Europe/Moscow
-
-say "swap 2G (если ещё нет)"
-if ! swapon --show | grep -q .; then
-    fallocate -l 2G /swapfile
-    chmod 600 /swapfile
-    mkswap /swapfile >/dev/null
-    swapon /swapfile
-    grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >>/etc/fstab
-    echo 'vm.swappiness=10' >/etc/sysctl.d/99-swappiness.conf
-    sysctl -q -w vm.swappiness=10
+say "базовые утилиты"
+MISSING=()
+for tool in curl git jq; do
+    have "${tool}" || MISSING+=("${tool}")
+done
+dpkg -s ca-certificates >/dev/null 2>&1 || MISSING+=("ca-certificates")
+if ((${#MISSING[@]})); then
+    echo "  не хватает: ${MISSING[*]} — ставлю"
+    SUDO=""
+    have sudo && [[ ${EUID} -ne 0 ]] && SUDO="sudo"
+    ${SUDO} apt-get update -qq
+    ${SUDO} apt-get install -y -qq "${MISSING[@]}"
 else
-    echo "swap уже настроен"
+    echo "  всё на месте"
 fi
 
-say "пользователь ${DEPLOY_USER}"
-if ! id -u "${DEPLOY_USER}" >/dev/null 2>&1; then
-    adduser --disabled-password --gecos "" "${DEPLOY_USER}"
-    install -d -m 700 -o "${DEPLOY_USER}" -g "${DEPLOY_USER}" "/home/${DEPLOY_USER}/.ssh"
-    if [[ -f /root/.ssh/authorized_keys ]]; then
-        install -m 600 -o "${DEPLOY_USER}" -g "${DEPLOY_USER}" \
-            /root/.ssh/authorized_keys "/home/${DEPLOY_USER}/.ssh/authorized_keys"
-        SSH_KEYS_OK=1
+say "Docker"
+if have docker; then
+    docker --version
+    if docker compose version >/dev/null 2>&1; then
+        docker compose version
     else
-        SSH_KEYS_OK=0
-        echo "! У root нет authorized_keys — ключ для ${DEPLOY_USER} нужно добавить вручную"
+        warn "нет compose plugin — установи пакет docker-compose-plugin"
     fi
-    echo "${DEPLOY_USER} ALL=(ALL) NOPASSWD:ALL" >"/etc/sudoers.d/${DEPLOY_USER}"
-    chmod 440 "/etc/sudoers.d/${DEPLOY_USER}"
-else
-    echo "пользователь уже есть"
-    SSH_KEYS_OK=$([[ -s "/home/${DEPLOY_USER}/.ssh/authorized_keys" ]] && echo 1 || echo 0)
-fi
-
-say "SSH: только ключи"
-# Отключаем пароль и root-логин ТОЛЬКО если у deploy точно есть ключ,
-# иначе можно остаться без доступа к серверу.
-if [[ "${SSH_KEYS_OK}" == "1" ]]; then
-    sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
-    sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin no/' /etc/ssh/sshd_config
-    if sshd -t; then
-        systemctl reload ssh 2>/dev/null || systemctl reload sshd
-        echo "готово (проверь вход новым пользователем до закрытия текущей сессии!)"
-    else
-        echo "! sshd_config не прошёл проверку — изменения не применены"
+    if ! docker ps >/dev/null 2>&1; then
+        warn "демон недоступен текущему пользователю: добавь себя в группу docker и перелогинься"
     fi
 else
-    echo "! Пропущено: сначала положи ключ в /home/${DEPLOY_USER}/.ssh/authorized_keys"
-fi
-
-say "firewall"
-ufw allow "${SSH_PORT}/tcp" >/dev/null
-ufw allow 80/tcp >/dev/null
-ufw allow 443/tcp >/dev/null
-ufw --force enable >/dev/null
-ufw status numbered | sed -n '1,12p'
-
-say "fail2ban"
-systemctl enable --now fail2ban >/dev/null
-fail2ban-client status sshd 2>/dev/null | sed -n '1,5p' || true
-
-say "Docker Engine из официального репозитория"
-if ! command -v docker >/dev/null 2>&1; then
-    install -m 0755 -d /etc/apt/keyrings
+    echo "  не установлен — ставлю из официального репозитория"
+    SUDO=""
+    have sudo && [[ ${EUID} -ne 0 ]] && SUDO="sudo"
+    ${SUDO} install -m 0755 -d /etc/apt/keyrings
     curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
-        -o /etc/apt/keyrings/docker.asc
-    chmod a+r /etc/apt/keyrings/docker.asc
+        | ${SUDO} tee /etc/apt/keyrings/docker.asc >/dev/null
+    ${SUDO} chmod a+r /etc/apt/keyrings/docker.asc
     . /etc/os-release
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] \
 https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" \
-        >/etc/apt/sources.list.d/docker.list
-    apt-get update -qq
-    apt-get install -y -qq docker-ce docker-ce-cli containerd.io \
+        | ${SUDO} tee /etc/apt/sources.list.d/docker.list >/dev/null
+    ${SUDO} apt-get update -qq
+    ${SUDO} apt-get install -y -qq docker-ce docker-ce-cli containerd.io \
         docker-buildx-plugin docker-compose-plugin
-    systemctl enable --now docker
-else
-    echo "docker уже установлен: $(docker --version)"
+    ${SUDO} systemctl enable --now docker
+    if [[ ${EUID} -ne 0 ]]; then
+        ${SUDO} usermod -aG docker "$(id -un)" || true
+        warn "добавил в группу docker — нужен новый вход в сессию"
+    fi
 fi
-usermod -aG docker "${DEPLOY_USER}"
 
-say "автообновления безопасности"
-cat >/etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
-APT::Periodic::Update-Package-Lists "1";
-APT::Periodic::Unattended-Upgrade "1";
-EOF
-systemctl enable --now unattended-upgrades >/dev/null || true
+say "что уже занято (ничего не меняем)"
+if have systemctl && systemctl is-active --quiet caddy 2>/dev/null; then
+    echo "  Caddy: systemd, активен — стек его не трогает"
+elif have docker && docker ps --format '{{.Image}}' 2>/dev/null | grep -qi caddy; then
+    echo "  Caddy: контейнер — стек его не трогает"
+else
+    warn "Caddy не найден: стек поднимется, но сайты не будут доступны снаружи"
+fi
+if have ufw; then
+    echo "  ufw: $(ufw status 2>/dev/null | head -1 || echo 'нет доступа без sudo')"
+fi
+
+say "ресурсы (для справки)"
+have free && free -h | sed -n '2p'
+have df && df -h / | tail -1
+TOTAL_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+[[ "${TOTAL_MB}" -lt 1500 ]] && warn "меньше 1.5 ГБ RAM: мониторингу может не хватить"
+SWAP_MB=$(awk '/SwapTotal/ {print int($2/1024)}' /proc/meminfo)
+[[ "${SWAP_MB}" -eq 0 ]] && warn "swap не настроен (для 2 ГБ терпимо, для 1 ГБ — нет)"
 
 say "готово"
 cat <<EOF
-Дальше — от пользователя ${DEPLOY_USER}:
-  1) git clone <repo-url> ~/utilities && cd ~/utilities
-  2) git clone <kwork-agent-url> services/kwork-agent
-  3) cp .env.example .env && \$EDITOR .env && chmod 600 .env
-  4) A-записи @, kwork, kuma, bark, logs → $(curl -fsS -m 5 https://ifconfig.me 2>/dev/null || echo '<IP сервера>')
-  5) ./scripts/deploy.sh
+Дальше:
+  1) ./scripts/preflight.sh               — что занято и какой Caddy (только чтение)
+  2) cp .env.example .env && chmod 600 .env && \$EDITOR .env
+  3) ./scripts/deploy.sh                 — стек на 127.0.0.1
+  4) ./scripts/caddy-config.sh           — сайты в существующий Caddy
 EOF

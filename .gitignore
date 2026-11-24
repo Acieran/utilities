@@ -1,6 +1,7 @@
 # Секреты и состояние — только на сервере
 .env
 backups/
+generated/
 
 # Код приложения клонируется deploy.sh, в платформенном репозитории ему не место
 services/kwork-agent/
@@ -9,3 +10,7 @@ services/kwork-agent/
 __pycache__/
 *.py[cod]
 .DS_Store
+
+# IDE
+.idea/
+.vscode/

@@ -1,159 +1,205 @@
-# RUNBOOK: от пустого VPS до рабочего стека
+# RUNBOOK: установка стека на сервер с уже работающим Caddy
 
-Документ рассчитан на то, чтобы через полгода ты (или другой человек) поднял всё
-с нуля, не вспоминая детали. Порядок шагов важен: DNS до Caddy, `.env` до `up`.
+Главное отличие от «чистой» установки: **вход (Caddy, 80/443) уже занят** и
+принадлежит не нам. Стек не поднимает свой Caddy и не трогает чужие сайты:
+он публикует сервисы на `127.0.0.1`, а существующий Caddy проксирует к ним.
 
-## 0. Предпосылки
+```
+интернет → Caddy на хосте (уже есть: TLS, домены, чужие сайты)
+                ├── kwork.домен ─┐
+                ├── kuma.домен  │ reverse_proxy
+                ├── logs.домен  ├─→ 127.0.0.1:18099 / 13001 / 18080 / 18081 / 18082
+                ├── bark.домен  │
+                └── домен ──────┘
+стек utilities (отдельный compose-проект, своя сеть, только loopback)
+```
+
+## 0. Что нужно заранее
 
 | Что | Требование |
 |---|---|
-| VPS | Ubuntu 22.04/24.04, 2 vCPU, 2 ГБ RAM, 40 ГБ, **локация РФ** |
-| Домен | A-записи `@`, `kwork`, `kuma`, `bark`, `logs` → IP сервера |
-| Доступ | SSH-ключ, root на первом шаге |
-| Репозитории | код платформы (этот) и код приложения (`kwork-agent`) |
+| Caddy | уже установлен и обслуживает сайты (systemd или контейнер) |
+| Домен | A-записи `домен`, `kwork`, `kuma`, `bark`, `logs` → IP сервера |
+| Docker | может быть не установлен — поставит `bootstrap.sh` |
+| Доступ | пользователь с sudo (для установки сайтов в Caddy) |
 
-Проверить DNS до всего остального:
-
-```bash
-for h in "" kwork. kuma. bark. logs.; do dig +short "${h}example.ru" ; done
-```
-
-Пустой ответ = Caddy не выпустит сертификат и будет ретраить с exponential backoff.
-
-## 1. Базовый слой
+## 1. Осмотреться (ничего не меняет)
 
 ```bash
-scp scripts/bootstrap.sh root@IP:/root/
-ssh root@IP 'DEPLOY_USER=deploy bash /root/bootstrap.sh'
-```
-
-Скрипт ставит пакеты, swap, часовой пояс, UFW (22/80/443), fail2ban, Docker из
-официального apt-репозитория и пользователя `deploy`. SSH-хардening применяется
-**только если** у `deploy` уже есть `authorized_keys` — иначе скрипт предупредит,
-чтобы не отрезать доступ.
-
-Проверка: `ssh deploy@IP 'sudo docker run --rm hello-world'`.
-
-## 2. Код и секреты
-
-```bash
-ssh deploy@IP
 git clone <repo-url> ~/utilities && cd ~/utilities
-git clone <kwork-agent-url> services/kwork-agent
-cp .env.example .env && chmod 600 .env
+./scripts/preflight.sh
 ```
 
-Сгенерировать basic-auth хэш (на сервере, пароль в историю не попадёт):
+В конце будет «вердикт»: какой Caddy найден, свободны ли порты 18099/13001/18080/18081/18082
+и какой `UPSTREAM_HOST` ставить. Скрипт только читает.
+
+Три возможных сценария:
+
+| Caddy где | `UPSTREAM_HOST` | Особенности |
+|---|---|---|
+| на этом хосте (systemd) | `127.0.0.1` | ничего дополнительно |
+| в контейнере (bridge) | `host.docker.internal` | Caddy нужен `extra_hosts: host.docker.internal:host-gateway` |
+| на **другом** сервере | внешний IP этого хоста | порты стека придётся открыть в firewall и проксировать по сети |
+
+## 2. Подготовить хост
 
 ```bash
-docker run --rm caddy:2.8-alpine caddy hash-password --plaintext 'мойпароль'
+./scripts/bootstrap.sh
 ```
 
-Вписать в `.env`. **Хэш обязательно в одинарных кавычках**: он содержит `$`
-(`$2a$14$...`), а Compose интерполирует `$` даже в `.env`. В одинарных кавычках
-значение берётся буквально. Это самая частая ошибка первой установки: без
-кавычек Caddy получает обрезанный хэш, все дашборды отдают 401.
+Скрипт **не ломает чужое**: не трогает Caddy, SSH, UFW, swap, часовой пояс и
+запущенные контейнеры. Он только доставляет недостающие утилиты и Docker (если
+его нет), проверяет compose plugin и печатает предупреждения о ресурсах.
 
-## 3. Запуск
+Проверка: `docker run --rm hello-world`.
+
+## 3. Секреты и настройки
+
+```bash
+cp .env.example .env && chmod 600 .env && $EDITOR .env
+```
+
+Минимум, что нужно заполнить:
+
+- `DOMAIN` — базовый домен (сервисы будут на поддоменах);
+- `UPSTREAM_HOST` — из вердикта `preflight.sh`;
+- `BARK_DEVICE_KEY` — пока можно заглушку, заполним в шаге 6;
+- `BASIC_AUTH_HASH` — сгенерировать (см. ниже).
+
+Хэш пароля (используй тот Caddy, что уже стоит):
+
+```bash
+caddy hash-password --plaintext 'мойпароль'
+# или, если caddy в контейнере:
+docker exec <caddy> caddy hash-password --plaintext 'мойпароль'
+```
+
+**Хэш обязательно в одинарных кавычках.** Он содержит `$` (`$2a$14$…`), а Compose
+интерполирует `$` даже в `.env`; без кавычек значение обрежется и все дашборды
+будут отдавать 401.
+
+Если `caddy version` показывает **< 2.8**, поставь `CADDY_AUTH_DIRECTIVE=basicauth`,
+иначе в 2.8+ — `basic_auth` (по умолчанию).
+
+## 4. Поднять стек
 
 ```bash
 ./scripts/deploy.sh
 ```
 
-Скрипт клонирует/подтягивает код, собирает образ, чинит права на том данных
-(UID 10001), поднимает стек и ждёт `healthy`. Если агент не стал healthy —
-печатает последние 50 строк лога и выходит с кодом 1.
+Скрипт проверяет `docker compose config`, собирает образ, чинит права на томе
+данных (UID 10001), поднимает стек и ждёт `healthy`. Все порты — только на
+`127.0.0.1`, наружу ничего не публикуется.
 
-## 4. Свой Bark
+Проверка без Caddy:
 
-1. На телефоне в приложении Bark: **Server** → `https://bark.example.ru`.
-2. Приложение покажет `device_key` — скопировать в `.env` → `BARK_DEVICE_KEY`.
-3. Перезапустить агент: `docker compose up -d kwork-agent`.
-4. Проверить: `docker compose exec -T kwork-agent python -m kwork_agent notify-test`
-   — пуш должен прийти на телефон.
+```bash
+curl -fsS http://127.0.0.1:18099/api/health
+curl -fsS http://127.0.0.1:18081/healthz
+```
 
-Почему свой: данные и ключи не уходят во внешний сервис, нет зависимости от
-`api.day.app`. Остаточный риск открытой регистрации описан в `Caddyfile`.
+## 5. Подключить сайты к существующему Caddy
 
-## 5. Мониторинг (Uptime Kuma)
+```bash
+./scripts/caddy-config.sh            # сгенерировать фрагмент и показать инструкции
+./scripts/caddy-config.sh --install  # записать в Caddy и перезагрузить
+```
 
-1. Открыть `https://kuma.example.ru`, создать администратора.
-2. **Notifications → Setup Notification → Webhook**:
-   `http://bark-bridge:8080/hook` (если задан `HOOK_TOKEN` — `?token=...`),
-   метод POST, включить «By default».
-3. Добавить мониторы:
+Что делает `--install`:
 
-| Имя | Тип | URL | Интервал | Ожидание |
-|---|---|---|---|---|
-| kwork-agent alive | HTTP(s) | `http://kwork-agent:8099/api/health` | 60 с | 200 |
-| kwork-agent ready | HTTP(s) | `http://kwork-agent:8099/api/ready` | 5 мин | 200 |
-| bark-server | HTTP(s) | `http://bark-server:8080/healthz` | 60 с | 200 |
-| dashboard снаружи | HTTP(s) | `https://kwork.example.ru` | 5 мин | 200 + Basic Auth |
+- **systemd-Caddy**: кладёт `utilities.caddy` в `/etc/caddy/conf.d/`, один раз
+  добавляет в `/etc/caddy/Caddyfile` строку `import /etc/caddy/conf.d/utilities.caddy`
+  (с бэкапом `.bak.<дата>`), проверяет `caddy validate` и делает `systemctl reload caddy`;
+- **Caddy в контейнере**: находит смонтированный Caddyfile, кладёт фрагмент рядом,
+  валидирует и перезагружает через `docker exec … caddy reload`;
+- если ничего не нашёл — печатает ручные шаги и выходит.
 
-Для внешнего монитора в Kuma укажи логин/пароль (настройки монитора →
-Authentication). Внутренние имена работают, потому что Kuma в сети `backend`.
+Ручной путь (если не доверяешь автоматике):
 
-4. Проверка алерта: `docker stop kwork-agent` → через ≤2 минут пуш «🔴 DOWN»;
+```bash
+sudo mkdir -p /etc/caddy/conf.d
+sudo cp generated/utilities.caddy /etc/caddy/conf.d/
+echo 'import /etc/caddy/conf.d/utilities.caddy' | sudo tee -a /etc/caddy/Caddyfile
+sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo systemctl reload caddy
+```
+
+Фрагмент самодостаточен: определяет свой snippet `utilities_security` (не
+конфликтует с чужими), перечисляет пять сайтов и ничего больше не меняет.
+
+Убрать стек из Caddy: удалить `import`-строку и `utilities.caddy`, перезагрузить.
+
+## 6. Свой Bark
+
+1. Приложение Bark на телефоне → Server → `https://bark.<домен>`.
+2. Приложение покажет `device_key` → в `.env` → `BARK_DEVICE_KEY`.
+3. Перезапустить агент и мост: `docker compose up -d kwork-agent bark-bridge`.
+4. Проверка: `docker compose exec -T kwork-agent python -m kwork_agent notify-test`.
+
+## 7. Мониторинг (Uptime Kuma)
+
+1. `https://kuma.<домен>`, создать администратора.
+2. Notifications → Webhook: `http://bark-bridge:8080/hook` (POST, по умолчанию).
+3. Мониторы (внутренние имена работают — Kuma в той же сети):
+
+| Имя | URL | Интервал |
+|---|---|---|
+| kwork-agent alive | `http://kwork-agent:8099/api/health` | 60 с |
+| kwork-agent ready | `http://kwork-agent:8099/api/ready` | 5 мин |
+| bark-server | `http://bark-server:8080/healthz` | 60 с |
+| дашборд снаружи | `https://kwork.<домен>` + Basic Auth | 5 мин |
+
+4. Проверка алерта: `docker stop kwork-agent` → пуш «🔴 DOWN» ≤ 2 мин;
    `docker start kwork-agent` → «🟢 UP».
 
-## 6. Проверки после установки
+## 8. Проверки после установки
 
 ```bash
-docker compose ps                       # все healthy/up
-curl -fsSI https://kwork.example.ru     # 401 без пароля (значит, auth работает)
-curl -fsS  -u admin:пароль https://kwork.example.ru/api/status | jq '.health'
+docker compose ps
+curl -fsSI https://kwork.<домен>          # 401 без пароля — auth работает
+curl -fsS -u admin:пароль https://kwork.<домен>/api/status | jq '.health'
 docker compose exec -T kwork-agent python -m kwork_agent doctor
-docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 ```
 
-## 7. День второй
-
-**Обновление кода:**
+Синтаксис Caddy проверяется до применения (`caddy validate` внутри
+`caddy-config.sh`), но если правил фрагмент руками:
 
 ```bash
-./scripts/deploy.sh
+sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 ```
 
-**Откат:** `git -C services/kwork-agent checkout <sha> && ./scripts/deploy.sh`.
-Перед обновлением, меняющим схему БД, — бэкап.
+## 9. День второй
 
-**Логи:** `https://logs.example.ru` (Dozzle) или `docker compose logs -f kwork-agent`.
+| Задача | Команда |
+|---|---|
+| Обновить код | `./scripts/deploy.sh` |
+| Откатить | `git -C services/kwork-agent checkout <sha> && ./scripts/deploy.sh` |
+| Изменить домены/порты | правка `.env` → `./scripts/caddy-config.sh --install` → `./scripts/deploy.sh` |
+| Логи | Dozzle `https://logs.<домен>` или `docker compose logs -f kwork-agent` |
+| Бэкап | `./scripts/backup.sh` (поставить в cron/таймер) |
+| Восстановление | `./scripts/restore.sh backups/<файл>.tar.gz` |
+| Автообновление сторонних образов | `docker compose --profile updates up -d` |
 
-**Бэкап:** `./scripts/backup.sh` (снапшот через `VACUUM INTO` + проверка +
-ротация 14 копий + опционально restic). Ставить в cron/systemd-таймер на хосте:
-
-```cron
-15 3 * * * cd /home/deploy/utilities && ./scripts/backup.sh >> backups/backup.log 2>&1
-```
-
-**Восстановление:** `./scripts/restore.sh backups/<файл>.tar.gz` — сам остановит
-агент, восстановит, починит права и поднимет обратно.
-
-**Автообновление сторонних образов** (опционально, своего кода не касается):
-
-```bash
-docker compose --profile updates up -d
-```
-
-## 8. Если что-то пошло не так
+## 10. Если что-то не так
 
 | Симптом | Причина | Лечение |
 |---|---|---|
-| Caddy не выпускает TLS | DNS ещё не разошёлся / 80 закрыт | `dig`, `docker compose logs caddy` |
-| 401 на всех дашбордах | хэш в `.env` без одинарных кавычек | пересоздать хэш, обернуть в `'...'`, `up -d caddy` |
-| `unable to open database file` | том принадлежит root | `docker compose run --rm --user root --entrypoint sh kwork-agent -c 'chown -R 10001:10001 /app/data'` |
-| пуши не приходят | `BARK_DEVICE_KEY` пуст или приложение смотрит на старый сервер | `notify-test`, проверить адрес сервера в приложении |
-| DOWN, но сервис работает | healthcheck строже реальности | сравнить `/api/health` и `/api/ready` руками |
-| Kwork отдаёт 403 | IP датацентра | см. ниже |
-| `deploy.sh` падает на health | смотри последние 50 строк лога, он их печатает | обычно битый `config.toml` |
+| 502 от Caddy | `UPSTREAM_HOST` неверный или стек не поднят | `curl 127.0.0.1:18099/api/health`, поправить `.env`, перегенерировать фрагмент |
+| 401 на всех дашбордах | хэш без одинарных кавычек или старая директива | пересоздать хэш, выставить `CADDY_AUTH_DIRECTIVE` по версии |
+| Caddy не стартует после установки | конфликт имён snippet-ов или синтаксис | `caddy validate` покажет; откатить бэкап `Caddyfile.bak.*` |
+| порт 18099 занят | чужой сервис слушает loopback | сменить `AGENT_PORT` и перегенерировать Caddy |
+| «404» на поддомене | DNS ещё не разошёлся | `dig kwork.<домен>` |
+| TLS не выпускается | ACME на существующем Caddy | `journalctl -u caddy -n 100` (или `docker logs <caddy>`) |
+| Kwork отдаёт 403 | IP датацентра | прокси либо скан с домашней машины |
 
-**403 от Kwork:** сначала убедиться, что дело в IP, а не в темпе (`request_delay_seconds`
-не меньше 3, `jitter` не 0). Если IP — варианты: резидентный/мобильный прокси,
-либо оставить скан на домашней машине и отправлять данные на сервер. Второй путь
-не реализован, но архитектура к нему готова: скан и уведомления разделены.
+## 11. Если Caddy на другом сервере
 
-## 9. Что сознательно не сделано
+```bash
+# на этом сервере
+UPSTREAM_HOST=<внешний IP> ./scripts/caddy-config.sh   # сгенерировать для копирования
+sudo ufw allow from <IP caddy-сервера> to any port 18099 proto tcp   # и остальные порты
+```
 
-- Нет HA и реплик: один сервер, downtime при перезагрузке — минуты.
-- Нет Kubernetes: см. `docs/SIZING.md`, раздел про выбор оркестратора.
-- Нет авто-обновления своего кода: миграции БД решает человек.
+Фрагмент переносится на Caddy-сервер, в нём уже стоит правильный upstream.
+Помни: между серверами трафик пойдёт без TLS — серверы должны быть в одной
+приватной сети, а порты открыты только для IP Caddy.
