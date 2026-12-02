@@ -45,7 +45,7 @@ sites/index.html             лендинг со ссылками на серв�
 services/kwork-agent/        код приложения клонируется deploy.sh
 services/bark-bridge/        webhook Uptime Kuma → Bark (stdlib, 13 тестов)
 scripts/                     network, stack, status, deploy, caddy-config,
-                             preflight, bootstrap, backup, restore
+                             preflight, bootstrap, smoke-net, backup, restore
 docs/                        RUNBOOK, PLAN, SIZING, DR, BACKLOG
 ```
 
@@ -103,6 +103,7 @@ for s in bark kwork-agent monitoring logs landing updates; do
   docker compose --project-name "utilities-$s" --env-file .env \
     -f "stacks/$s/compose.yaml" config -q || echo "FAIL $s"
 done
+./scripts/smoke-net.sh                                  # доступны ли Kwork/Docker Hub/APNs
 ./scripts/caddy-config.sh                               # генерация + caddy validate
 python3 -m unittest discover -s services/bark-bridge    # тесты моста
 ./scripts/backup.sh                                     # бэкап + проверка архива
