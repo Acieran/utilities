@@ -164,12 +164,12 @@ Compose не умеет `depends_on` между проектами: если Bar
 **Сделать.** Флаг `--all`: показать все compose-проекты хоста (без наших
 фильтров) и пометить чужие.
 
-### PF-14 · Docker-режим Caddy не проверен end-to-end
+### PF-14 · Docker-режим Caddy проверен частично
 
-Оба конфига проходят `caddy validate`, но реальный запуск `stacks/caddy` с
-проксированием к контейнерам по именам в этой среде проверить нельзя (нет
-docker-демона). На сервере нужен смоук: `docker compose exec caddy wget -qO-
-http://127.0.0.1:2019/config/`, затем `curl -I https://kwork.<домен>`.
+Проверено локально 02.12.2026: `stack.sh caddy update` поднимает caddy:2.8-alpine,
+тот читает `generated/Caddyfile`, стартует admin API и HTTP/3, отвечает на
+`/config/`. Не проверено: реальный ACME-выпуск и проксирование к сервисам —
+для этого нужны DNS и запущенные стеки.
 
-**Приёмка.** На VPS без Caddy: `CADDY_MODE=docker ./scripts/deploy.sh` → сайт
-открывается по HTTPS, сертификат выпущен, `docker logs caddy` без ошибок.
+**Осталось на VPS:** `CADDY_MODE=docker ./scripts/deploy.sh` → сайт открывается
+по HTTPS, сертификат выпущен, `docker logs caddy` без ошибок.

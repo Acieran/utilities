@@ -32,7 +32,7 @@ COMPOSE=(docker compose
 
 # Все стеки живут в общей сети; создаём её при первом обращении.
 if ! docker network inspect "${UTILITIES_NETWORK:-utilities-net}" >/dev/null 2>&1; then
-    "${ROOT}/scripts/network.sh" >/dev/null
+    bash "${ROOT}/scripts/network.sh" >/dev/null
 fi
 
 HAS_BUILD=0

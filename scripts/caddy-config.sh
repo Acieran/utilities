@@ -235,7 +235,7 @@ install_external() {
 install_docker() {
     local out="$1"
     say "запуск стека caddy"
-    ./scripts/stack.sh caddy update
+    bash "${PWD}/scripts/stack.sh" caddy update
     sleep 2
     if docker exec caddy wget -qO- http://127.0.0.1:2019/config/ >/dev/null 2>&1; then
         echo "  admin API Caddy отвечает"

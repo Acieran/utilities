@@ -243,6 +243,7 @@ sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 | Caddy не стартует после установки | конфликт имён snippet-ов или синтаксис | `caddy validate` покажет; откатить бэкап `Caddyfile.bak.*` |
 | порт 18099 занят | чужой сервис слушает loopback | сменить `AGENT_PORT` и перегенерировать Caddy |
 | `caddy` в docker-режиме падает с `address already in use` | 80/443 заняты другим процессом | остановить чужой Caddy или перейти в `CADDY_MODE=external` |
+| `Permission denied` на `./scripts/stack.sh` | при клоне/распаковке потерян бит исполнения | `chmod +x scripts/*.sh` (или `git pull` — в репозитории режимы исправлены) |
 | «404» на поддомене | DNS ещё не разошёлся | `dig kwork.<домен>` |
 | TLS не выпускается | ACME на существующем Caddy | `journalctl -u caddy -n 100` (или `docker logs <caddy>`) |
 | пуши не доходят, Kuma «UP» | стек bark не поднят или сеть не общая | `./scripts/stack.sh bark up`, `./scripts/network.sh`, затем `./scripts/stack.sh monitoring restart` |

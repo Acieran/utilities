@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Поднять/обновить ВСЕ стеки разом. Каждый стек при этом остаётся отдельным
 # compose-проектом: упасть, обновиться или остановиться он может сам.
-# Запуск: ./scripts/deploy.sh
+# Запуск: bash "${ROOT}/scripts/deploy.sh"
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
@@ -24,13 +24,13 @@ AGENT_PORT="${AGENT_PORT:-18099}"
 BIND_HOST="${BIND_HOST:-127.0.0.1}"
 
 say "общая сеть"
-./scripts/network.sh
+bash "${ROOT}/scripts/network.sh"
 
 # Порядок важен: bark нужен мосту мониторинга; остальные независимы.
 say "стеки"
 for stack in bark kwork-agent monitoring logs landing; do
     echo "--- ${stack}"
-    ./scripts/stack.sh "${stack}" update
+    bash "${ROOT}/scripts/stack.sh" "${stack}" update
 done
 
 say "ожидание health kwork-agent"
@@ -59,11 +59,11 @@ check_url "http://${BIND_HOST}:${AGENT_PORT}/api/health" "kwork-agent"
 check_url "http://${BIND_HOST}:${BARK_PORT:-18081}/healthz" "bark-server"
 
 say "вход (Caddy)"
-CADDY_RESOLVED=$(./scripts/caddy-config.sh --print-mode)
+CADDY_RESOLVED=$(bash "${ROOT}/scripts/caddy-config.sh" --print-mode)
 case "${CADDY_RESOLVED}" in
     docker)
         echo "  Caddy на сервере не найден — поднимаю свой стек caddy (CADDY_MODE=auto)"
-        ./scripts/caddy-config.sh --mode docker --install --yes
+        bash "${ROOT}/scripts/caddy-config.sh" --mode docker --install --yes
         ;;
     external)
         echo "  Caddy уже есть на сервере — стек его не трогает"
@@ -75,7 +75,7 @@ case "${CADDY_RESOLVED}" in
 esac
 
 say "текущее состояние"
-./scripts/status.sh
+bash "${ROOT}/scripts/status.sh"
 
 cat <<EOF
 
@@ -87,5 +87,5 @@ cat <<EOF
 
 Дальше по компонентам:
   ./scripts/stack.sh <stack> update|down|logs|ps
-  ./scripts/status.sh --ports            # что живо прямо сейчас
+  bash "${ROOT}/scripts/status.sh" --ports            # что живо прямо сейчас
 EOF
