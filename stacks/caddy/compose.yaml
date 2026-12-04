@@ -1,0 +1,47 @@
+name: utilities-caddy
+
+# Вход для случая, когда Caddy на сервере НЕТ. Если Caddy уже стоит —
+# этот стек не запускается, а существующему добавляется фрагмент.
+#
+# Caddy в контейнере видит остальные стеки по именам в общей сети utilities-net,
+# поэтому upstream'ы — имена сервисов, а не 127.0.0.1.
+# Конфиг генерирует ./scripts/caddy-config.sh (CADDY_MODE=docker).
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      TZ: ${TZ:-Europe/Moscow}
+    volumes:
+      # Полный Caddyfile генерируется заранее; том с сертификатами переживает
+      # пересоздание контейнера, иначе Let's Encrypt будет дёргаться заново.
+      - ../../generated/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [utilities]
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+    logging: *default-logging
+
+networks:
+  utilities:
+    external: true
+    name: utilities-net
+
+volumes:
+  caddy-data:
+    name: caddy-data
+  caddy-config:
+    name: caddy-config

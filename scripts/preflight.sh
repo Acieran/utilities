@@ -149,6 +149,8 @@ case "${CADDY_MODE}" in
     echo "  a) поставить Caddy на хост и вернуться к ./scripts/caddy-config.sh"
     echo "  b) Caddy на другом сервере: UPSTREAM_HOST=<внешний IP этого хоста>,"
     echo "     открыть порты стека в firewall и проксировать на них"
+    echo "  c) ничего не ставить: CADDY_MODE=docker — deploy.sh поднимет свой Caddy"
+    echo "     (нужны свободные 80/443)"
     ;;
 esac
 

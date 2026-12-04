@@ -1,9 +1,13 @@
 # utilities — платформа для моих утилит
 
-Сервер не пустой: на нём **уже есть Caddy** (держит 80/443 и чужие сайты), поэтому
-платформа ничего не отбирает — она лишь добавляет Caddy один фрагмент с нашими
-доменами. Каждый компонент разворачивается **отдельным стеком** и слушает только
-`127.0.0.1`.
+Вход поддерживает **два сценария**, и выбирается он сам:
+
+- **Caddy уже есть** — ничего не отбираем, добавляем в него один фрагмент с нашими
+  доменами; сервисы слушают `127.0.0.1`.
+- **Caddy нет** — поднимаем свой стек `stacks/caddy`, он держит 80/443 и проксирует
+  к остальным стекам по общей сети.
+
+Каждый компонент разворачивается **отдельным стеком**.
 
 Первая утилита — `kwork-agent` (поиск заказов Kwork + черновики откликов; сейчас
 тестовый режим — шаблонные, LLM выключена).
@@ -12,6 +16,7 @@
 
 ```
 stacks/
+├── caddy/        compose.yaml   свой Caddy (только если его нет)  80/443
 ├── kwork-agent/  compose.yaml   kwork-agent:local  :18099   volume kwork-data
 ├── bark/         compose.yaml   bark-server        :18081   volume bark-data
 ├── monitoring/   compose.yaml   uptime-kuma        :13001   volume kuma-data
@@ -64,7 +69,8 @@ cp .env.example .env && chmod 600 .env && $EDITOR .env
 ./scripts/stack.sh landing up
 # или всё сразу: ./scripts/deploy.sh
 
-./scripts/caddy-config.sh --install   # сайты в существующий Caddy
+# вход: если Caddy есть — фрагмент, если нет — свой стек (решает CADDY_MODE=auto)
+./scripts/caddy-config.sh --install
 ```
 
 ## Управление одним стеком и обзор
@@ -85,8 +91,9 @@ cp .env.example .env && chmod 600 .env && $EDITOR .env
 
 ## Правила
 
-1. **Вход не наш.** Стек не поднимает Caddy и не занимает 80/443. В чужой конфиг
-   добавляется ровно один `import`; фрагмент самодостаточен.
+1. **Вход — один из двух.** Либо чужой Caddy получает ровно один `import`
+   самодостаточного фрагмента, либо поднимается наш `stacks/caddy` с полным
+   Caddyfile. Одновременно — никогда: 80/443 принадлежат одному владельцу.
 2. **Один компонент — один compose-проект.** Имя проекта `utilities-<stack>`,
    общая сеть `utilities-net` создаётся `network.sh`.
 3. Имена контейнеров и томов фиксированы (`kwork-agent`, `kwork-data`), чтобы
@@ -104,7 +111,8 @@ for s in bark kwork-agent monitoring logs landing updates; do
     -f "stacks/$s/compose.yaml" config -q || echo "FAIL $s"
 done
 ./scripts/smoke-net.sh                                  # доступны ли Kwork/Docker Hub/APNs
-./scripts/caddy-config.sh                               # генерация + caddy validate
+./scripts/caddy-config.sh                               # генерация + caddy validate (оба режима)
+./scripts/caddy-config.sh --print-mode                  # какой режим выбран: external|docker
 python3 -m unittest discover -s services/bark-bridge    # тесты моста
 ./scripts/backup.sh                                     # бэкап + проверка архива
 ```

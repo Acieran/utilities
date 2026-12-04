@@ -18,7 +18,7 @@
 
 | Что | Требование |
 |---|---|
-| Caddy | уже установлен и обслуживает сайты (systemd или контейнер) |
+| Caddy | уже установлен **или** его поставим своим стеком (решает `CADDY_MODE=auto`) |
 | Домен | A-записи `домен`, `kwork`, `kuma`, `bark`, `logs` → IP сервера |
 | Docker | может быть не установлен — поставит `bootstrap.sh` |
 | Доступ | пользователь с sudo (для установки сайтов в Caddy) |
@@ -33,13 +33,14 @@ git clone <repo-url> ~/utilities && cd ~/utilities
 В конце будет «вердикт»: какой Caddy найден, свободны ли порты 18099/13001/18080/18081/18082
 и какой `UPSTREAM_HOST` ставить. Скрипт только читает.
 
-Три возможных сценария:
+Четыре возможных сценария:
 
 | Caddy где | `UPSTREAM_HOST` | Особенности |
 |---|---|---|
 | на этом хосте (systemd) | `127.0.0.1` | ничего дополнительно |
 | в контейнере (bridge) | `host.docker.internal` | Caddy нужен `extra_hosts: host.docker.internal:host-gateway` |
 | на **другом** сервере | внешний IP этого хоста | порты стека придётся открыть в firewall и проксировать по сети |
+| **Caddy нет вообще** | не нужен | `CADDY_MODE=docker`: `deploy.sh` поднимет свой стек caddy (80/443 должны быть свободны) |
 
 ## 2. Подготовить хост
 
@@ -78,6 +79,9 @@ docker exec <caddy> caddy hash-password --plaintext 'мойпароль'
 интерполирует `$` даже в `.env`; без кавычек значение обрежется и все дашборды
 будут отдавать 401.
 
+Если Caddy нет — поставь в `.env` `CADDY_MODE=docker` (или оставь `auto`: режим
+выберется по факту наличия Caddy) и добавь `ACME_EMAIL`.
+
 Если `caddy version` показывает **< 2.8**, поставь `CADDY_AUTH_DIRECTIVE=basicauth`,
 иначе в 2.8+ — `basic_auth` (по умолчанию).
 
@@ -113,14 +117,26 @@ curl -fsS http://127.0.0.1:18099/api/health
 curl -fsS http://127.0.0.1:18081/healthz
 ```
 
-## 5. Подключить сайты к существующему Caddy
+## 5. Вход: подключить сайты
+
+Скрипт сам понимает, какой сценарий у тебя:
 
 ```bash
-./scripts/caddy-config.sh            # сгенерировать фрагмент и показать инструкции
-./scripts/caddy-config.sh --install  # записать в Caddy и перезагрузить
+./scripts/caddy-config.sh --print-mode   # external | docker
+./scripts/caddy-config.sh                # сгенерировать и показать инструкции
+./scripts/caddy-config.sh --install      # применить
 ```
 
-Что делает `--install`:
+**Если Caddy уже есть (`external`)** — генерируется фрагмент и подключается к чужому
+конфигу (systemd: `/etc/caddy/conf.d/` + строка `import`; контейнер: файл рядом
+с его Caddyfile). Бэкап делается автоматически, при неудачной валидации конфиг
+откатывается.
+
+**Если Caddy нет (`docker`)** — генерируется полный `generated/Caddyfile` и
+поднимается стек `caddy` (80/443). Внутри контейнера upstream'ы — имена сервисов
+(`kwork-agent:8099`), а не `127.0.0.1`. Сертификаты живут в томе `caddy-data`.
+
+Что делает `--install` во внешнем режиме:
 
 - **systemd-Caddy**: кладёт `utilities.caddy` в `/etc/caddy/conf.d/`, один раз
   добавляет в `/etc/caddy/Caddyfile` строку `import /etc/caddy/conf.d/utilities.caddy`
@@ -226,6 +242,7 @@ sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 | 401 на всех дашбордах | хэш без одинарных кавычек или старая директива | пересоздать хэш, выставить `CADDY_AUTH_DIRECTIVE` по версии |
 | Caddy не стартует после установки | конфликт имён snippet-ов или синтаксис | `caddy validate` покажет; откатить бэкап `Caddyfile.bak.*` |
 | порт 18099 занят | чужой сервис слушает loopback | сменить `AGENT_PORT` и перегенерировать Caddy |
+| `caddy` в docker-режиме падает с `address already in use` | 80/443 заняты другим процессом | остановить чужой Caddy или перейти в `CADDY_MODE=external` |
 | «404» на поддомене | DNS ещё не разошёлся | `dig kwork.<домен>` |
 | TLS не выпускается | ACME на существующем Caddy | `journalctl -u caddy -n 100` (или `docker logs <caddy>`) |
 | пуши не доходят, Kuma «UP» | стек bark не поднят или сеть не общая | `./scripts/stack.sh bark up`, `./scripts/network.sh`, затем `./scripts/stack.sh monitoring restart` |

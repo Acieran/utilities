@@ -1,11 +1,7 @@
-# Фрагмент Caddyfile для УЖЕ существующего Caddy на сервере.
-# Файл генерируется: ./scripts/caddy-config.sh (шаблон caddy/utilities.caddy.tmpl,
-# значения — из .env). Руками не правим: меняешь домен/порты в .env и перегенерируешь.
-#
-# Подключение к основному Caddyfile (одна строка, один раз):
-#   import /etc/caddy/conf.d/utilities.caddy
-# Ничего больше в чужой конфиг не влезает: все сайты ниже — отдельный файл.
+{{GLOBAL}}
 
+# Заголовки безопасности под своим именем, чтобы не конфликтовать с чужими
+# snippet-ами в основном Caddyfile.
 (utilities_security) {
 	header {
 		X-Content-Type-Options nosniff
@@ -18,7 +14,7 @@
 # Лендинг со ссылками на сервисы.
 {{DOMAIN}} {
 	import utilities_security
-	reverse_proxy {{UPSTREAM_HOST}}:{{PORT_LANDING}}
+	reverse_proxy {{UPSTREAM_LANDING}}
 }
 
 # Дашборд агента: статус, пауза, скан, тест пуша.
@@ -27,7 +23,7 @@ kwork.{{DOMAIN}} {
 	{{AUTH_DIRECTIVE}} {
 		{{AUTH_USER}} {{AUTH_HASH}}
 	}
-	reverse_proxy {{UPSTREAM_HOST}}:{{PORT_AGENT}}
+	reverse_proxy {{UPSTREAM_AGENT}}
 }
 
 # Uptime Kuma: проверки и алерты.
@@ -36,7 +32,7 @@ kuma.{{DOMAIN}} {
 	{{AUTH_DIRECTIVE}} {
 		{{AUTH_USER}} {{AUTH_HASH}}
 	}
-	reverse_proxy {{UPSTREAM_HOST}}:{{PORT_KUMA}}
+	reverse_proxy {{UPSTREAM_KUMA}}
 }
 
 # Логи контейнеров.
@@ -45,12 +41,12 @@ logs.{{DOMAIN}} {
 	{{AUTH_DIRECTIVE}} {
 		{{AUTH_USER}} {{AUTH_HASH}}
 	}
-	reverse_proxy {{UPSTREAM_HOST}}:{{PORT_DOZZLE}}
+	reverse_proxy {{UPSTREAM_DOZZLE}}
 }
 
 # Bark: сюда стучится приложение на телефоне, basic auth не ставим —
 # iOS-клиент его не умеет. Секрет здесь — device_key, а не логин.
 bark.{{DOMAIN}} {
 	import utilities_security
-	reverse_proxy {{UPSTREAM_HOST}}:{{PORT_BARK}}
+	reverse_proxy {{UPSTREAM_BARK}}
 }

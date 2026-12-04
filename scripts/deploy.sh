@@ -58,6 +58,22 @@ check_url() {
 check_url "http://${BIND_HOST}:${AGENT_PORT}/api/health" "kwork-agent"
 check_url "http://${BIND_HOST}:${BARK_PORT:-18081}/healthz" "bark-server"
 
+say "вход (Caddy)"
+CADDY_RESOLVED=$(./scripts/caddy-config.sh --print-mode)
+case "${CADDY_RESOLVED}" in
+    docker)
+        echo "  Caddy на сервере не найден — поднимаю свой стек caddy (CADDY_MODE=auto)"
+        ./scripts/caddy-config.sh --mode docker --install --yes
+        ;;
+    external)
+        echo "  Caddy уже есть на сервере — стек его не трогает"
+        echo "  подключить сайты: ./scripts/caddy-config.sh --install"
+        ;;
+    *)
+        echo "  ! не смог определить режим Caddy: ${CADDY_RESOLVED}"
+        ;;
+esac
+
 say "текущее состояние"
 ./scripts/status.sh
 
@@ -65,9 +81,9 @@ cat <<EOF
 
 Стеки подняты. Вход по-прежнему не наш: всё слушает ${BIND_HOST}.
 
-Если Caddy ещё не настроен:
-  ./scripts/caddy-config.sh              # сгенерировать фрагмент
-  ./scripts/caddy-config.sh --install    # записать в существующий Caddy
+Вход:
+  свой Caddy (если его не было) уже поднят стеком caddy;
+  существующий Caddy — подключи фрагмент: ./scripts/caddy-config.sh --install
 
 Дальше по компонентам:
   ./scripts/stack.sh <stack> update|down|logs|ps

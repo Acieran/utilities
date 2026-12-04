@@ -20,6 +20,7 @@
 | PF-7 | P2 | feature | Открытая регистрация Bark | открыт |
 | PF-8 | P2 | feature | Автоопределение версии Caddy (basic_auth vs basicauth) | открыт |
 | PF-9 | P2 | feature | Нет healthcheck у kuma/dozzle | открыт |
+| PF-14 | P2 | test | Docker-режим Caddy не проверен end-to-end (нет демона в среде) | открыт |
 | PF-10 | P3 | docs | Мониторы Kuma настраиваются руками | открыт |
 | PF-11 | P3 | feature | Алерт по диску и памяти хоста | открыт |
 | PF-12 | P2 | bug | Кросс-стековые зависимости не выражены: мост упадёт без Bark | открыт |
@@ -162,3 +163,13 @@ Compose не умеет `depends_on` между проектами: если Bar
 
 **Сделать.** Флаг `--all`: показать все compose-проекты хоста (без наших
 фильтров) и пометить чужие.
+
+### PF-14 · Docker-режим Caddy не проверен end-to-end
+
+Оба конфига проходят `caddy validate`, но реальный запуск `stacks/caddy` с
+проксированием к контейнерам по именам в этой среде проверить нельзя (нет
+docker-демона). На сервере нужен смоук: `docker compose exec caddy wget -qO-
+http://127.0.0.1:2019/config/`, затем `curl -I https://kwork.<домен>`.
+
+**Приёмка.** На VPS без Caddy: `CADDY_MODE=docker ./scripts/deploy.sh` → сайт
+открывается по HTTPS, сертификат выпущен, `docker logs caddy` без ошибок.
