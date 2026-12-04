@@ -39,7 +39,7 @@ docker start kwork-agent >/dev/null
 sleep 5
 
 say "проверка"
-docker exec -T kwork-agent python -m kwork_agent status | head -12
+docker exec kwork-agent python -m kwork_agent status | head -12
 
 echo
 echo "Сверь число заказов с манифестом бэкапа:"

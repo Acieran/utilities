@@ -17,16 +17,16 @@ docker inspect kwork-agent >/dev/null 2>&1 || {
 }
 
 say "снапшот базы (VACUUM INTO, без остановки агента)"
-docker exec -T kwork-agent python -m kwork_agent backup --out /app/data/backups
+docker exec kwork-agent python -m kwork_agent backup --out /app/data/backups
 
 say "копия на хост"
-latest=$(docker exec -T kwork-agent sh -c 'ls -1t /app/data/backups/*.tar.gz 2>/dev/null | head -1' | tr -d '\r')
+latest=$(docker exec kwork-agent sh -c 'ls -1t /app/data/backups/*.tar.gz 2>/dev/null | head -1' | tr -d '\r')
 [[ -n "${latest}" ]] || { echo "! архив не найден внутри контейнера" >&2; exit 1; }
 docker cp "kwork-agent:${latest}" backups/
 host_file="backups/$(basename "${latest}")"
 
 say "проверка архива"
-docker exec -T kwork-agent python -m kwork_agent backup --check "${latest}"
+docker exec kwork-agent python -m kwork_agent backup --check "${latest}"
 
 say "ротация локальных копий (оставляем 14)"
 # shellcheck disable=SC2012

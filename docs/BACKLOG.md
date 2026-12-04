@@ -20,7 +20,10 @@
 | PF-7 | P2 | feature | Открытая регистрация Bark | открыт |
 | PF-8 | P2 | feature | Автоопределение версии Caddy (basic_auth vs basicauth) | открыт |
 | PF-9 | P2 | feature | Нет healthcheck у kuma/dozzle | открыт |
-| PF-14 | P2 | test | Docker-режим Caddy не проверен end-to-end (нет демона в среде) | открыт |
+| PF-14 | P2 | test | Docker-режим Caddy проверен частично | открыт |
+| PF-15 | P1 | bug | Контекст сборки вне стека → buildx требует привилегий | **закрыт** |
+| PF-16 | P1 | bug | bark-bridge: 600 на app.py под UID 65534 → crash loop | **закрыт** |
+| PF-17 | P2 | bug | `docker exec -T` в backup/restore | **закрыт** |
 | PF-10 | P3 | docs | Мониторы Kuma настраиваются руками | открыт |
 | PF-11 | P3 | feature | Алерт по диску и памяти хоста | открыт |
 | PF-12 | P2 | bug | Кросс-стековые зависимости не выражены: мост упадёт без Bark | открыт |
@@ -173,3 +176,16 @@ Compose не умеет `depends_on` между проектами: если Bar
 
 **Осталось на VPS:** `CADDY_MODE=docker ./scripts/deploy.sh` → сайт открывается
 по HTTPS, сертификат выпущен, `docker logs caddy` без ошибок.
+
+## Закрыто при первом реальном деплое
+
+**PF-15.** Контексты `../../services/...` выходили за каталог compose-проекта, и
+buildx требовал `--allow=fs.read=/home/.../services`. Перенёс код внутрь стеков:
+`stacks/kwork-agent/app` (приносит `deploy.sh`) и
+`stacks/monitoring/bark-bridge`. Сборка из `./app` проходит без привилегий.
+
+**PF-16.** `COPY app.py` давал файл `root:root 600`, а контейнер работает под
+UID 65534 — `Permission denied`, рестарт-луп. Исправлено `COPY --chown=65534:65534`.
+
+**PF-17.** В `backup.sh`/`restore.sh` стоял `docker exec -T`, но `-T` — флаг
+`docker compose exec`; `docker exec` его не знает. Убран.

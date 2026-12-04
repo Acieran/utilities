@@ -17,7 +17,7 @@ echo "  пользователь: $(id -un)"
 
 say "базовые утилиты"
 MISSING=()
-for tool in curl git jq; do
+for tool in curl git jq rsync; do
     have "${tool}" || MISSING+=("${tool}")
 done
 dpkg -s ca-certificates >/dev/null 2>&1 || MISSING+=("ca-certificates")

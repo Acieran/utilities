@@ -2,6 +2,7 @@ name: utilities-kwork-agent
 
 # Отдельный стек: приложение живёт своей жизнью, обновляется и падает независимо
 # от Bark, мониторинга и логов. Общая сеть utilities-net создаётся network.sh.
+# Код приложения лежит в ./app (не в git: его приносит deploy.sh).
 
 x-logging: &default-logging
   driver: json-file
@@ -12,7 +13,7 @@ x-logging: &default-logging
 services:
   kwork-agent:
     build:
-      context: ../../services/kwork-agent
+      context: ./app
     image: kwork-agent:local
     container_name: kwork-agent
     restart: unless-stopped

@@ -26,6 +26,31 @@ BIND_HOST="${BIND_HOST:-127.0.0.1}"
 say "общая сеть"
 bash "${ROOT}/scripts/network.sh"
 
+# Код приложения лежит внутри стека (stacks/kwork-agent/app). Так контекст сборки
+# не выходит за каталог compose-проекта — иначе buildx требует fs.read-привилегии.
+APP_DIR="${ROOT}/stacks/kwork-agent/app"
+say "код приложения"
+if [[ -f "${APP_DIR}/Dockerfile" ]]; then
+    echo "  уже на месте: ${APP_DIR}"
+elif [[ -n "${KWORK_AGENT_REPO:-}" ]]; then
+    echo "  клонирую ${KWORK_AGENT_REPO}"
+    rm -rf "${APP_DIR}"
+    git clone --depth 1 "${KWORK_AGENT_REPO}" "${APP_DIR}"
+elif [[ -n "${KWORK_AGENT_SRC:-}" && -d "${KWORK_AGENT_SRC}" ]]; then
+    echo "  копирую из ${KWORK_AGENT_SRC}"
+    mkdir -p "${APP_DIR}"
+    rsync -a --delete \
+        --exclude data --exclude reports --exclude .git --exclude .recon \
+        "${KWORK_AGENT_SRC%/}/" "${APP_DIR}/"
+else
+    die "нет кода приложения в ${APP_DIR}.
+    Варианты:
+      1) в .env: KWORK_AGENT_REPO=<git-URL> — deploy.sh склонирует;
+      2) скопировать с машины, где код есть:
+         rsync -a --exclude data --exclude .git ~/kwork-agent/ root@<host>:${APP_DIR}/"
+fi
+[[ -f "${APP_DIR}/Dockerfile" ]] || die "в ${APP_DIR} нет Dockerfile — проверь источник кода"
+
 # Порядок важен: bark нужен мосту мониторинга; остальные независимы.
 say "стеки"
 for stack in bark kwork-agent monitoring logs landing; do

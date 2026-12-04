@@ -85,6 +85,23 @@ docker exec <caddy> caddy hash-password --plaintext 'мойпароль'
 Если `caddy version` показывает **< 2.8**, поставь `CADDY_AUTH_DIRECTIVE=basicauth`,
 иначе в 2.8+ — `basic_auth` (по умолчанию).
 
+## 3а. Код приложения
+
+`deploy.sh` кладёт код в `stacks/kwork-agent/app` — внутрь каталога стека,
+чтобы контекст сборки не выходил за границы compose-проекта (иначе buildx
+требует `--allow=fs.read` и сборка падает).
+
+Два способа:
+
+```bash
+# 1) из git
+echo 'KWORK_AGENT_REPO=https://...' >> .env
+# 2) скопировать с машины, где код есть
+rsync -a --exclude data --exclude .git ~/kwork-agent/ root@<host>:~/utilities/stacks/kwork-agent/app/
+```
+
+Если каталог уже содержит `Dockerfile`, `deploy.sh` его не трогает.
+
 ## 4. Поднять стеки
 
 Каждый компонент — отдельный стек. Порядок важен только для Bark: мост
@@ -227,7 +244,7 @@ sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 | Задача | Команда |
 |---|---|
 | Обновить код | `./scripts/deploy.sh` |
-| Откатить | `git -C services/kwork-agent checkout <sha> && ./scripts/deploy.sh` |
+| Откатить | `git -C stacks/kwork-agent/app checkout <sha> && ./scripts/deploy.sh` |
 | Изменить домены/порты | правка `.env` → `./scripts/caddy-config.sh --install` → `./scripts/deploy.sh` |
 | Логи | Dozzle `https://logs.<домен>` или `docker compose logs -f kwork-agent` |
 | Бэкап | `./scripts/backup.sh` (поставить в cron/таймер) |

@@ -47,8 +47,8 @@ caddy/utilities.caddy.tmpl   шаблон фрагмента для СУЩЕСТ
 generated/                   сгенерированный фрагмент (в git не попадает)
 .env.example                 секреты, порты, домен (→ .env, chmod 600)
 sites/index.html             лендинг со ссылками на сервисы
-services/kwork-agent/        код приложения клонируется deploy.sh
-services/bark-bridge/        webhook Uptime Kuma → Bark (stdlib, 13 тестов)
+stacks/kwork-agent/app/      код приложения (не в git: приносит deploy.sh)
+stacks/monitoring/bark-bridge/  webhook Uptime Kuma → Bark (stdlib, 13 тестов)
 scripts/                     network, stack, status, deploy, caddy-config,
                              preflight, bootstrap, smoke-net, backup, restore
 docs/                        RUNBOOK, PLAN, SIZING, DR, BACKLOG
@@ -61,6 +61,8 @@ docs/                        RUNBOOK, PLAN, SIZING, DR, BACKLOG
 ./scripts/bootstrap.sh            # docker и утилиты, чужое не трогает
 cp .env.example .env && chmod 600 .env && $EDITOR .env
 
+# код приложения: KWORK_AGENT_REPO=<git-url> в .env либо
+#   rsync -a --exclude data --exclude .git ~/kwork-agent/ <host>:~/utilities/stacks/kwork-agent/app/
 ./scripts/network.sh              # общая сеть utilities-net
 ./scripts/stack.sh bark up        # сначала Bark
 ./scripts/stack.sh kwork-agent up
@@ -113,7 +115,7 @@ done
 ./scripts/smoke-net.sh                                  # доступны ли Kwork/Docker Hub/APNs
 ./scripts/caddy-config.sh                               # генерация + caddy validate (оба режима)
 ./scripts/caddy-config.sh --print-mode                  # какой режим выбран: external|docker
-python3 -m unittest discover -s services/bark-bridge    # тесты моста
+python3 -m unittest discover -s stacks/monitoring/bark-bridge    # тесты моста
 ./scripts/backup.sh                                     # бэкап + проверка архива
 ```
 

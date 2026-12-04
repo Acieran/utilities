@@ -4,7 +4,7 @@ FROM python:3.12-alpine
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1
 
-COPY app.py ./
+COPY --chown=65534:65534 app.py ./
 
 USER 65534:65534
 EXPOSE 8080

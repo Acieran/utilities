@@ -4,7 +4,7 @@ backups/
 generated/
 
 # Код приложения клонируется deploy.sh, в платформенном репозитории ему не место
-services/kwork-agent/
+stacks/kwork-agent/app/
 
 # Мусор
 __pycache__/

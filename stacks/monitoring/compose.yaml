@@ -27,7 +27,7 @@ services:
     # Uptime Kuma не умеет Bark: webhook → пуш. Ходит в bark-server по общей сети,
     # поэтому стек bark должен быть поднят (иначе пуши просто не доставятся).
     build:
-      context: ../../services/bark-bridge
+      context: ./bark-bridge
     container_name: bark-bridge
     restart: unless-stopped
     environment:
