@@ -45,6 +45,38 @@ else
     echo "  docker нет"
 fi
 
+say "кто ещё претендует на 80/443"
+if command -v systemctl >/dev/null 2>&1; then
+    if systemctl is-active --quiet caddy 2>/dev/null; then
+        echo "  systemd caddy: АКТИВЕН (второй Caddy рядом с контейнерным?)"
+        systemctl show caddy -p MainPID --value 2>/dev/null | sed 's/^/  main pid: /'
+    else
+        echo "  systemd caddy: не активен"
+    fi
+fi
+pgrep -a caddy 2>/dev/null | sed 's/^/  процесс: /' || true
+if have docker; then
+    docker port caddy 2>/dev/null | sed 's/^/  caddy: /' || true
+    echo "  конфликты портов в логах:"
+    docker logs caddy 2>&1 | grep -i "address already in use\|bind" | tail -3 | sed 's/^/    /' || echo "    нет"
+fi
+
+say "HTTP-01 (порт 80): отвечает ли Caddy на challenge"
+http_probe() {
+    local host="$1" label="$2" code
+    code=$(curl -s -o /dev/null -m 8 -w '%{http_code}' \
+        -H "Host: ${DOMAIN}" "http://${host}/.well-known/acme-challenge/diag-probe" 2>/dev/null || true)
+    code=${code:-000}
+    case "${code}" in
+        200|404) echo "  ${label}: ${code} — отвечает Caddy (404 = challenge не найден, это норма для пробы)";;
+        500|502|503) echo "  ${label}: ${code} — отвечает НЕ Caddy (прокси/панель/приложение)";;
+        000) echo "  ${label}: нет соединения";;
+        *) echo "  ${label}: ${code}";;
+    esac
+}
+http_probe 127.0.0.1 "локально"
+[[ "${PUBLIC_IP}" != "?" && -n "${PUBLIC_IP}" ]] && http_probe "${PUBLIC_IP}" "по публичному IP"
+
 say "ALPN-проверка (то, на чём падает Let's Encrypt)"
 probe() {
     local host="$1" label="$2"
@@ -77,6 +109,8 @@ docker logs --tail=200 caddy 2>&1 | grep -Ei "acme|tls|certificate" | tail -6 | 
 say "вердикт"
 cat <<'EOF'
   ALPN acme-tls/1 согласован + сертификат от Caddy → challenge должен проходить.
+  HTTP-01 вернул 500/502 → на 80 стоит не Caddy: панель, второй прокси или
+  приложение. Тогда и tls-alpn-01 провалится по той же причине.
   ALPN не согласован → на 443 стоит ДРУГОЙ TLS-сервер, и Let's Encrypt видит его:
     • панель/прокси (nginx, Plesk, Hestia, traefik) держит 443;
     • второй Caddy (системный и контейнерный одновременно);
