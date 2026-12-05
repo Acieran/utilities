@@ -58,12 +58,13 @@ for stack in bark kwork-agent monitoring landing; do
     bash "${ROOT}/scripts/stack.sh" "${stack}" update
 done
 
-if [[ -f "${ROOT}/generated/dozzle-users.yml" ]]; then
+DOZZLE_AUTH_MODE="${DOZZLE_AUTH_MODE:-forward}"
+if [[ "${DOZZLE_AUTH_MODE}" == "simple" && ! -f "${ROOT}/generated/dozzle-users.yml" ]]; then
+    echo "--- logs: пропущено, режим simple без generated/dozzle-users.yml"
+    echo "    включить: ./scripts/dozzle-auth.sh"
+else
     echo "--- logs"
     bash "${ROOT}/scripts/stack.sh" logs update
-else
-    echo "--- logs: пропущено, нет generated/dozzle-users.yml"
-    echo "    включить: ./scripts/dozzle-auth.sh"
 fi
 
 say "ожидание health kwork-agent"

@@ -24,13 +24,18 @@ DIR="${ROOT}/stacks/${STACK}"
     die "нет стека ${STACK}"
 }
 [[ -f "${ROOT}/.env" ]] || die "нет .env: cp .env.example .env и заполни"
+set -a
+# shellcheck disable=SC1091
+. "${ROOT}/.env"
+set +a
 
 COMPOSE=(docker compose
     --project-name "utilities-${STACK}"
     --env-file "${ROOT}/.env"
     -f "${DIR}/compose.yaml")
 
-if [[ "${STACK}" == "logs" && ! -f "${ROOT}/generated/dozzle-users.yml" ]]; then
+if [[ "${STACK}" == "logs" && "${DOZZLE_AUTH_MODE:-forward}" == "simple" \
+      && ! -f "${ROOT}/generated/dozzle-users.yml" ]]; then
     if [[ "${ACTION}" == "up" || "${ACTION}" == "update" ]]; then
         die "нет generated/dozzle-users.yml — сначала ./scripts/dozzle-auth.sh
     (иначе docker создаст каталог на месте файла и Dozzle не запустится)"

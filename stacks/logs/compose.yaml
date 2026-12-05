@@ -20,8 +20,9 @@ services:
     container_name: dozzle
     restart: unless-stopped
     environment:
-      # Логин средствами самого Dozzle, файл пользователей — ниже.
-      DOZZLE_AUTH_PROVIDER: simple
+      # forward — единый логин через Caddy (заголовок Remote-User);
+      # simple  — свой логин Dozzle из generated/dozzle-users.yml.
+      DOZZLE_AUTH_PROVIDER: ${DOZZLE_AUTH_MODE:-forward}
       # Действия (старт/стоп/exec) не нужны: управление идёт через stack.sh.
       DOZZLE_ENABLE_ACTIONS: "false"
       TZ: ${TZ:-Europe/Moscow}

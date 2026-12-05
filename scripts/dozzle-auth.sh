@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Создаёт generated/dozzle-users.yml и перезапускает стек logs.
+# Нужен ТОЛЬКО для DOZZLE_AUTH_MODE=simple. По умолчанию Dozzle работает через
+# forward-proxy: логин один, его делает Caddy (заголовок Remote-User).
 # Пароль: спрашивается скрытно (или через DOZZLE_PASSWORD для автоматизации).
 #
 # Использование:

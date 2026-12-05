@@ -44,6 +44,8 @@ logs.{{DOMAIN}} {
 	# Dozzle отдаёт логи потоком (SSE). flush_interval -1 = отдавать сразу,
 	# без накопления в буфере; encode (сжатие) для SSE не включать.
 	reverse_proxy {{UPSTREAM_DOZZLE}} {
+		# Единый логин: Dozzle в режиме forward-proxy берёт имя из этого заголовка.
+		header_up Remote-User {http.auth.user.id}
 		flush_interval -1
 	}
 }
