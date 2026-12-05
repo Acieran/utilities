@@ -57,11 +57,11 @@ if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet caddy 2>/
     EXISTING="systemd"
 fi
 FOREIGN_CONTAINER=""
-if [[ "${EXISTING}" == "none" ]] && command -v docker >/dev/null 2>&1; then
+if [[ "${EXISTING}" == "none" ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     FOREIGN_CONTAINER=$(docker ps \
         --filter "label=com.docker.compose.project!=utilities-caddy" \
         --format '{{.Names}} {{.Image}}' 2>/dev/null \
-        | awk 'tolower($2) ~ /caddy/ {print $1; exit}')
+        | awk 'tolower($2) ~ /caddy/ {print $1; exit}' || true)
     [[ -n "${FOREIGN_CONTAINER}" ]] && EXISTING="docker"
 fi
 OUR_CADDY=$(docker ps --filter "label=com.docker.compose.project=utilities-caddy" \

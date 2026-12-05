@@ -297,6 +297,7 @@ sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 | `caddy` в docker-режиме падает с `address already in use` | 80/443 заняты другим процессом | остановить чужой Caddy или перейти в `CADDY_MODE=external` |
 | `Permission denied` на `./scripts/stack.sh` | при клоне/распаковке потерян бит исполнения | `chmod +x scripts/*.sh` (или `git pull` — в репозитории режимы исправлены) |
 | «404» на поддомене | DNS ещё не разошёлся | `dig kwork.<домен>` |
+| В логах Caddy `aborting with incomplete response` на `/api/containers/logs/stream` | клиент закрыл SSE (ушёл со страницы, обновил) — Caddy логирует это как error | норма, если логи в браузере идут; если нет — проверить, что нет `encode` для сайта, `docker logs dozzle`, и попробовать без HTTP/3 |
 | TLS не выпускается: `tls: no application protocol` | на 443 отвечает не Caddy (панель, Cloudflare-прокси, чужой nginx, не тот IP) | `./scripts/diag-tls.sh <домен>`: сверить A-запись с публичным IP и ALPN `acme-tls/1` |
 | пуши не доходят, Kuma «UP» | стек bark не поднят или сеть не общая | `./scripts/stack.sh bark up`, `./scripts/network.sh`, затем `./scripts/stack.sh monitoring restart` |
 | Kwork отдаёт 403 | IP датацентра | прокси либо скан с домашней машины |

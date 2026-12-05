@@ -41,7 +41,11 @@ logs.{{DOMAIN}} {
 	{{AUTH_DIRECTIVE}} {
 		{{AUTH_USER}} {{AUTH_HASH}}
 	}
-	reverse_proxy {{UPSTREAM_DOZZLE}}
+	# Dozzle отдаёт логи потоком (SSE). flush_interval -1 = отдавать сразу,
+	# без накопления в буфере; encode (сжатие) для SSE не включать.
+	reverse_proxy {{UPSTREAM_DOZZLE}} {
+		flush_interval -1
+	}
 }
 
 # Bark: сюда стучится приложение на телефоне, basic auth не ставим —
