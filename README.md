@@ -113,6 +113,7 @@ for s in bark kwork-agent monitoring logs landing updates; do
     -f "stacks/$s/compose.yaml" config -q || echo "FAIL $s"
 done
 ./scripts/smoke-net.sh                                  # доступны ли Kwork/Docker Hub/APNs
+./scripts/diag-tls.sh kwork.<домен>                    # почему не выпускается сертификат
 ./scripts/caddy-config.sh                               # генерация + caddy validate (оба режима)
 ./scripts/caddy-config.sh --print-mode                  # какой режим выбран: external|docker
 python3 -m unittest discover -s stacks/monitoring/bark-bridge    # тесты моста
