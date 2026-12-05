@@ -24,6 +24,7 @@
 | PF-15 | P1 | bug | Контекст сборки вне стека → buildx требует привилегий | **закрыт** |
 | PF-16 | P1 | bug | bark-bridge: 600 на app.py под UID 65534 → crash loop | **закрыт** |
 | PF-17 | P2 | bug | `docker exec -T` в backup/restore | **закрыт** |
+| PF-18 | P2 | security | Dozzle с `docker.sock:` = root по факту; нужен socket-proxy | открыт |
 | PF-10 | P3 | docs | Мониторы Kuma настраиваются руками | открыт |
 | PF-11 | P3 | feature | Алерт по диску и памяти хоста | открыт |
 | PF-12 | P2 | bug | Кросс-стековые зависимости не выражены: мост упадёт без Bark | открыт |
@@ -189,3 +190,18 @@ UID 65534 — `Permission denied`, рестарт-луп. Исправлено `
 
 **PF-17.** В `backup.sh`/`restore.sh` стоял `docker exec -T`, но `-T` — флаг
 `docker compose exec`; `docker exec` его не знает. Убран.
+
+### PF-18 · Dozzle видит docker.sock целиком
+
+Документация Dozzle прямо говорит: `:ro` у сокета не ограничивает API — вызовы
+через сокет всё равно могут управлять контейнерами. Пока защита — логин Dozzle,
+basic auth Caddy и отсутствие публичного порта, но при компрометации Dozzle это
+root на хосте.
+
+**Сделать.** Добавить в стек `logs` сервис `tecnativa/docker-socket-proxy` с
+разрешёнными только на чтение методами (`CONTAINERS=1`, `INFO=1`), а Dozzle
+направить на него (`DOCKER_HOST=tcp://socket-proxy:2375`), чтобы настоящий сокет
+в контейнер не попадал.
+
+**Приёмка.** Dozzle показывает логи, но `docker stop` из его контейнера невозможен;
+`docker inspect` не содержит `/var/run/docker.sock`.

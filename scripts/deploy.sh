@@ -53,10 +53,18 @@ fi
 
 # Порядок важен: bark нужен мосту мониторинга; остальные независимы.
 say "стеки"
-for stack in bark kwork-agent monitoring logs landing; do
+for stack in bark kwork-agent monitoring landing; do
     echo "--- ${stack}"
     bash "${ROOT}/scripts/stack.sh" "${stack}" update
 done
+
+if [[ -f "${ROOT}/generated/dozzle-users.yml" ]]; then
+    echo "--- logs"
+    bash "${ROOT}/scripts/stack.sh" logs update
+else
+    echo "--- logs: пропущено, нет generated/dozzle-users.yml"
+    echo "    включить: ./scripts/dozzle-auth.sh"
+fi
 
 say "ожидание health kwork-agent"
 for _ in $(seq 1 45); do

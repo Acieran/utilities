@@ -1,6 +1,12 @@
 name: utilities-logs
 
-# Просмотр логов всех контейнеров. Сокет только на чтение.
+# Просмотр логов контейнеров. Доступ — только за логином Dozzle.
+#
+# Про :ro у docker.sock — это НЕ ограничение API: флаг делает файл сокета
+# read-only на диске, но вызовы через сокет всё равно проходят, включая
+# управление контейнерами. Реально ограничить можно только прокси-над-сокетом
+# (tecnativa/docker-socket-proxy) — вынесено в BACKLOG как PF-18.
+# Поэтому главная защита здесь — аутентификация и отсутствие публичного порта.
 
 x-logging: &default-logging
   driver: json-file
@@ -13,10 +19,20 @@ services:
     image: amir20/dozzle:latest
     container_name: dozzle
     restart: unless-stopped
+    environment:
+      # Логин средствами самого Dozzle, файл пользователей — ниже.
+      DOZZLE_AUTH_PROVIDER: simple
+      # Действия (старт/стоп/exec) не нужны: управление идёт через stack.sh.
+      DOZZLE_ENABLE_ACTIONS: "false"
+      TZ: ${TZ:-Europe/Moscow}
     ports:
       - "${BIND_HOST:-127.0.0.1}:${DOZZLE_PORT:-18080}:8080"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Настройки и сессии пользователей. Без тома логин слетает при пересоздании.
+      - dozzle-data:/data
+      # users.yml генерируется scripts/dozzle-auth.sh (в git не хранится).
+      - ../../generated/dozzle-users.yml:/data/users.yml:ro
     networks: [utilities]
     labels:
       com.centurylinklabs.watchtower.enable: "true"
@@ -26,3 +42,7 @@ networks:
   utilities:
     external: true
     name: utilities-net
+
+volumes:
+  dozzle-data:
+    name: dozzle-data

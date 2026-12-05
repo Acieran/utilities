@@ -202,10 +202,25 @@ sudo systemctl reload caddy
 
 ## 6. Свой Bark
 
-1. Приложение Bark на телефоне → Server → `https://bark.<домен>`.
-2. Приложение покажет `device_key` → в `.env` → `BARK_DEVICE_KEY`.
-3. Перезапустить агент и мост: `docker compose up -d kwork-agent bark-bridge`.
-4. Проверка: `docker compose exec -T kwork-agent python -m kwork_agent notify-test`.
+Ключ выдаёт **приложение**, а не сервер: сервер хранит пару `device_key ↔ APNs-token`,
+а APNs-token приходит от Apple только в приложении. Придуманный ключ не работает.
+
+```bash
+./scripts/bark-setup.sh          # статус сервера и ключа + инструкция
+./scripts/bark-setup.sh --test   # отправить тестовый пуш
+```
+
+Порядок:
+
+1. Приложение Bark на iPhone → Server → `https://bark.<домен>`
+   (без домена для проверки: `http://<IP>:18081`).
+2. Приложение регистрируется само и показывает `device key`.
+3. Ключ в `.env` → `BARK_DEVICE_KEY=<ключ>`.
+4. `./scripts/stack.sh kwork-agent update && ./scripts/stack.sh monitoring update`.
+5. `./scripts/bark-setup.sh --test` → пуш на телефон.
+
+Если пуш не уходит, а ключ валиден — проверь, что сервер достаёт APNs:
+`./scripts/smoke-net.sh`, строка «APNs (iOS-пуши)».
 
 ## 7. Мониторинг (Uptime Kuma)
 
@@ -222,6 +237,26 @@ sudo systemctl reload caddy
 
 4. Проверка алерта: `docker stop kwork-agent` → пуш «🔴 DOWN» ≤ 2 мин;
    `docker start kwork-agent` → «🟢 UP».
+
+## 7а. Dozzle: логин
+
+Dozzle показывает логи всех контейнеров, поэтому без логина его нельзя держать
+даже за Caddy: предупреждение «Anyone who can reach Dozzle can read your logs»
+появляется именно из-за этого.
+
+```bash
+./scripts/dozzle-auth.sh                    # спросит пароль, создаст пользователя admin
+./scripts/dozzle-auth.sh --user ops --email ops@example.ru --name "Ops"
+```
+
+Что делает: генерирует `generated/dozzle-users.yml` (bcrypt, права 600) и
+перезапускает стек `logs`. Настройки и сессии живут в томе `dozzle-data` —
+без него логин слетал бы при каждом пересоздании контейнера.
+
+Без этого файла `deploy.sh` **пропускает** стек logs и печатает подсказку:
+иначе Docker создал бы каталог на месте отсутствующего `users.yml`.
+
+Пароль Dozzle не связан с basic auth Caddy: два независимых замка на один сервис.
 
 ## 8. Проверки после установки
 
