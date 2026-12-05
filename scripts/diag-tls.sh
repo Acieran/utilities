@@ -127,6 +127,27 @@ if have curl; then
     fi
 fi
 
+say "приложения за Caddy (сертификат может быть, а бэкенда нет)"
+# Достраиваем базовый домен: из kuma.acieran.ru получаем acieran.ru.
+BASE_DOMAIN=$(printf '%s' "${DOMAIN}" | awk -F. '{print $(NF-1) "." $NF}')
+for pair in "kwork:${BASE_DOMAIN}:kwork-agent" "kuma:${BASE_DOMAIN}:uptime-kuma" \
+            "logs:${BASE_DOMAIN}:dozzle" "bark:${BASE_DOMAIN}:bark-server"; do
+    sub="${pair%%:*}"; rest="${pair#*:}"; container="${rest#*:}"
+    state="нет контейнера"
+    if have docker; then
+        st=$(docker inspect -f '{{.State.Status}}{{if .State.Health}}/{{.State.Health.Status}}{{end}}' "${container}" 2>/dev/null || true)
+        [[ -n "${st}" ]] && state="${st}"
+    fi
+    code=$(curl -sk -o /dev/null -m 8 -w '%{http_code}' "https://${sub}.${BASE_DOMAIN}/" 2>/dev/null || true)
+    case "${code:-000}" in
+        200|302|303|401) note="ok";;
+        502|503|504)     note="НЕТ БЭКЕНДА (${container}: ${state})";;
+        000)             note="нет ответа";;
+        *)               note="код ${code}";;
+    esac
+    printf '  %-6s https://%-22s %-4s %s\n' "${sub}" "${sub}.${BASE_DOMAIN}" "${code:-000}" "${note}"
+done
+
 say "последние ошибки Caddy"
 docker logs --tail=200 caddy 2>&1 | grep -Ei "acme|tls|certificate" | tail -6 | sed 's/^/  /' || echo "  логов нет"
 
