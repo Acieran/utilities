@@ -10,7 +10,9 @@ x-logging: &default-logging
 
 services:
   uptime-kuma:
-    image: louislam/uptime-kuma:1
+    # v2: v1 больше не поддерживается и не получает исправлений безопасности.
+    # Мажорное обновление с миграцией базы — см. RUNBOOK «Обновление Kuma v1 → v2».
+    image: louislam/uptime-kuma:2
     container_name: uptime-kuma
     restart: unless-stopped
     env_file: ../../.env

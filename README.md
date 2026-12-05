@@ -51,7 +51,7 @@ stacks/kwork-agent/app/      код приложения (не в git: прин�
 stacks/monitoring/bark-bridge/  webhook Uptime Kuma → Bark (stdlib, 13 тестов)
 scripts/                     network, stack, status, deploy, caddy-config,
                              preflight, bootstrap, smoke-net, diag-tls,
-                             dozzle-auth, bark-setup, backup, restore
+                             dozzle-auth, bark-setup, backup, backup-kuma, restore
 docs/                        RUNBOOK, PLAN, SIZING, DR, BACKLOG
 ```
 
