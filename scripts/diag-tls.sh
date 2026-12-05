@@ -26,6 +26,24 @@ else
     getent ahosts "${DOMAIN}" | awk '{print "  ", $1}' | sort -u
 fi
 
+# Главная проверка: домен должен указывать на этот сервер, иначе ACME бьёт мимо.
+DNS_A=""
+if have dig; then
+    DNS_A=$(dig +short A "${DOMAIN}" 2>/dev/null | head -1)
+fi
+# dig молчит, если DNS/UDP недоступен — пробуем системный резолвер.
+if [[ -z "${DNS_A}" ]]; then
+    DNS_A=$(getent ahostsv4 "${DOMAIN}" 2>/dev/null | awk 'NR==1 {print $1}')
+fi
+if [[ -n "${DNS_A}" && "${PUBLIC_IP}" != "?" && "${PUBLIC_IP}" != "" ]]; then
+    if [[ "${DNS_A}" != "${PUBLIC_IP}" ]]; then
+        printf '\n  ❌ A-запись %s ≠ публичный IP %s\n' "${DNS_A}" "${PUBLIC_IP}"
+        printf '     Let'"'"'s Encrypt приходит не на этот сервер: правь DNS у регистратора.\n'
+    else
+        printf '\n  ✅ A-запись совпадает с публичным IP\n'
+    fi
+fi
+
 say "кто слушает 80/443 на этом хосте"
 if have ss; then
     ss -ltnp 2>/dev/null | awk 'NR==1 || $4 ~ /:(80|443)$/'
@@ -101,6 +119,12 @@ say "что за сертификат отдаёт домен"
 if have curl; then
     echo | timeout 10 openssl s_client -connect "${DOMAIN}:443" -servername "${DOMAIN}" 2>/dev/null \
         | grep -E "^(subject|issuer)=" | sed 's/^/  /' || echo "  не удалось получить сертификат"
+    CERT_SUBJECT=$(echo | timeout 10 openssl s_client -connect "${DOMAIN}:443" -servername "${DOMAIN}" 2>/dev/null \
+        | grep -i "^subject=" | head -1)
+    BASE_DOMAIN=$(printf '%s' "${DOMAIN}" | awk -F. '{print $(NF-1) "." $NF}')
+    if [[ -n "${CERT_SUBJECT}" && "${CERT_SUBJECT}" != *"${BASE_DOMAIN}"* ]]; then
+        printf '  ❌ сертификат чужого домена (%s) — на этом IP отвечает парковка/хостинг\n' "${CERT_SUBJECT#subject=}"
+    fi
 fi
 
 say "последние ошибки Caddy"
