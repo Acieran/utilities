@@ -52,7 +52,7 @@ stacks/monitoring/bark-bridge/  webhook Uptime Kuma → Bark (stdlib, 13 тес�
 scripts/                     network, stack, status, deploy, caddy-config,
                              preflight, bootstrap, smoke-net, diag-tls,
                              dozzle-auth, bark-setup, backup, backup-kuma, restore
-docs/                        RUNBOOK, PLAN, SIZING, DR, BACKLOG
+docs/                        RUNBOOK, PLAN, SIZING, DR, BACKLOG, DEFINITION
 ```
 
 ## Быстрый старт
@@ -115,6 +115,7 @@ for s in bark kwork-agent monitoring logs landing updates; do
 done
 ./scripts/smoke-net.sh                                  # доступны ли Kwork/Docker Hub/APNs
 ./scripts/diag-tls.sh kwork.<домен>                    # почему не выпускается сертификат
+./scripts/acceptance.sh                                # приёмка: «мы закончили?»
 ./scripts/caddy-config.sh                               # генерация + caddy validate (оба режима)
 ./scripts/caddy-config.sh --print-mode                  # какой режим выбран: external|docker
 python3 -m unittest discover -s stacks/monitoring/bark-bridge    # тесты моста
@@ -130,3 +131,4 @@ python3 -m unittest discover -s stacks/monitoring/bark-bridge    # тесты м
 | [SIZING.md](docs/SIZING.md) | замеры, требования к железу, соседство с чужими проектами |
 | [DR.md](docs/DR.md) | восстановление платформы и проверка бэкапов |
 | [BACKLOG.md](docs/BACKLOG.md) | что чинить: приоритеты и приёмка |
+| [DEFINITION.md](docs/DEFINITION.md) | DoR/DoD: когда пункт готов к работе и когда контур закончен |
