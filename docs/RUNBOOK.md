@@ -231,12 +231,26 @@ sudo systemctl reload caddy
 | Имя | URL | Интервал |
 |---|---|---|
 | kwork-agent alive | `http://kwork-agent:8099/api/health` | 60 с |
-| kwork-agent ready | `http://kwork-agent:8099/api/ready` | 5 мин |
+| kwork-agent ready | `http://kwork-agent:8099/api/ready` | 5 мин — ⚠️ до фикса KW-3 может врать: ready отдаётся и после упавшего скана |
 | bark-server | `http://bark-server:8080/healthz` | 60 с |
 | дашборд снаружи | `https://kwork.<домен>` + Basic Auth | 5 мин |
 
 4. Проверка алерта: `docker stop kwork-agent` → пуш «🔴 DOWN» ≤ 2 мин;
    `docker start kwork-agent` → «🟢 UP».
+
+**Алерты внутри агента.** Kuma ловит смерть процесса, но не тихие отказы: скан
+упал с 429, выдача опустела, цикл завис. Для этого у агента свой контур
+(`docs/OPERATIONS.md` §6 в репозитории kwork-agent):
+
+| Алерт | Когда |
+|---|---|
+| `scan_error` | `last_error` непустой |
+| `scan_stale` | последний скан старше 45 мин |
+| `no_new_orders` | новых заказов нет 72 ч |
+
+Проверка: `docker exec kwork-agent python -m kwork_agent alerts --dry-run`
+(показать) и `--force` (отправить тестовый пуш). Настройки — `[alerts]` в
+`stacks/kwork-agent/config/config.toml`.
 
 ### Обновление Uptime Kuma v1 → v2
 
