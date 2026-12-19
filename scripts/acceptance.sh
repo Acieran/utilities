@@ -165,6 +165,26 @@ else
     warn "нет docs/BACKLOG.md"
 fi
 
+section "11. Фоновый воркер задач"
+if docker inspect worker >/dev/null 2>&1; then
+    for c in worker worker-agent; do
+        state=$(docker inspect -f '{{.State.Status}}' "${c}" 2>/dev/null || true)
+        [[ "${state}" == "running" ]] && ok "${c}: running" || bad "${c}: ${state:-нет контейнера}"
+    done
+    if docker exec worker sh -c 'test -n "$WORKER_GH_TOKEN"' 2>/dev/null; then
+        ok "WORKER_GH_TOKEN задан"
+    else
+        bad "WORKER_GH_TOKEN пуст"
+    fi
+    if docker inspect worker-agent --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep -q '^DEEPSEEK_API_KEY=.'; then
+        ok "DEEPSEEK_API_KEY задан агенту"
+    else
+        bad "DEEPSEEK_API_KEY пуст у worker-agent"
+    fi
+else
+    warn "стек worker не развёрнут (./scripts/stack.sh worker update)"
+fi
+
 printf '\n== Итог\n'
 printf '  ✅ %s   ❌ %s   ⚠️  %s\n' "${PASS}" "${FAIL}" "${WARN}"
 if [[ "${FAIL}" -gt 0 ]]; then

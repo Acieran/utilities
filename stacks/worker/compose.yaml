@@ -1,0 +1,88 @@
+name: utilities-worker
+
+# Фоновый воркер задач: GitHub Issues -> результат.
+#
+# Два контейнера, чтобы у агента не было GitHub-токена:
+#   worker  — обёртка: GitHub API, git, метки, state, Bark/Kuma; токен только здесь;
+#   worker-agent — DSH headless: только ключ модели, без git-credentials и gh.
+# Общий том /jobs: task.md, result.md, exit_code, done.
+#
+# Публичных портов нет. Агент не подключён к utilities-net: он не должен видеть
+# Dozzle/Kuma/kwork-agent.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  worker:
+    build: ./worker
+    container_name: worker
+    restart: unless-stopped
+    environment:
+      WORKER_REPO: ${WORKER_REPO:-Acieran/labs}
+      WORKER_GH_TOKEN: ${WORKER_GH_TOKEN:-}
+      WORKER_DRY_RUN: ${WORKER_DRY_RUN:-0}
+      WORKER_CODE_ENABLED: ${WORKER_CODE_ENABLED:-0}
+      WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-120}
+      WORKER_MAX_TASKS_PER_DAY: ${WORKER_MAX_TASKS_PER_DAY:-6}
+      WORKER_TASK_TIMEOUT_SECONDS: ${WORKER_TASK_TIMEOUT_SECONDS:-1200}
+      WORKER_KUMA_PUSH_URL: ${WORKER_KUMA_PUSH_URL:-}
+      WORKER_BARK_URL: ${WORKER_BARK_URL:-http://bark-server:8080/push}
+      BARK_DEVICE_KEY: ${BARK_DEVICE_KEY:-}
+      HOME: /tmp
+    volumes:
+      - worker-state:/state
+      - worker-jobs:/jobs
+      - worker-repo:/repo
+    networks: [utilities]
+    mem_limit: 200m
+    cpus: 0.2
+    pids_limit: 64
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+      - /run:size=16m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *default-logging
+
+  worker-agent:
+    build: ./agent
+    container_name: worker-agent
+    restart: unless-stopped
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      WORKER_TASK_TIMEOUT_SECONDS: ${WORKER_TASK_TIMEOUT_SECONDS:-1200}
+      DSH_HOME: /home/agent/.dsh
+      HOME: /home/agent
+    volumes:
+      - worker-jobs:/jobs
+    networks: [worker]
+    mem_limit: 550m
+    cpus: 0.6
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+      - /run:size=16m
+      - /home/agent:size=96m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *default-logging
+
+networks:
+  utilities:
+    external: true
+    name: utilities-net
+  worker: {}
+
+volumes:
+  worker-state:
+    name: worker-state
+  worker-jobs:
+    name: worker-jobs
+  worker-repo:
+    name: worker-repo

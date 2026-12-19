@@ -346,6 +346,72 @@ Dozzle ему доверяет. Один пароль на всё, `users.yml` �
 **пропускает** logs без этого файла: иначе Docker создал бы каталог на месте
 `users.yml`.
 
+## 7б. Фоновый воркер задач
+
+Задачи из GitHub Issues выполняются фоновым DSH на VPS: research, разбор
+бизнес-плана, тексты и (после включения) код — ветка + PR. Браузерные задачи
+(маркетплейсы, капчи) остаются в `queue:manual` и делаются на домашнем полном DSH.
+
+Устройство: `worker` (Python-обёртка, GitHub-токен) и `worker-agent` (DSH
+headless, ключ модели) в одном стеке `stacks/worker`, общий том `/jobs`. У агента
+нет GitHub-токена, `gh` и доступа к `utilities-net` — только файлы задания.
+Версия DSH закреплена в `stacks/worker/agent/Dockerfile` (`0.3.0-rc.4`).
+
+### GitHub-подготовка (один раз)
+
+1. Приватный репозиторий `Acieran/labs`.
+2. Метки: `queue:ready`, `queue:manual`, `queue:wip`, `queue:done`,
+   `queue:blocked`, `type:research`, `type:plan`, `type:code`,
+   `needs:browser`, `needs:info`.
+3. Issue-шаблон: скопировать `stacks/worker/ISSUE_TEMPLATE.md` в
+   `.github/ISSUE_TEMPLATE/task.md` репозитория.
+4. Защита `main`: PR обязателен, force-push запрещён, bypass-list пуст
+   (убедиться, что токен не может пушить в `main` напрямую).
+5. Fine-grained PAT только на `labs`: Issues RW, Contents RW, Pull requests RW,
+   Metadata RO; без Administration/Workflows/создания репозиториев.
+   В `.env` → `WORKER_GH_TOKEN=...`.
+
+### Запуск
+
+```bash
+./scripts/stack.sh worker update
+./scripts/stack.sh worker logs      # worker
+# dry-run: что взял бы, ничего не меняя (можно при работающем воркере)
+docker exec worker python -u /app/worker.py --once --dry-run
+```
+
+Проверка: создать issue с меткой `queue:ready`; в течение пары минут должны
+появиться `queue:wip`, комментарий «взял в работу», затем результат и
+`queue:done`. Для кода: `type:code` + `WORKER_CODE_ENABLED=1` в `.env`, затем
+`./scripts/stack.sh worker update`.
+
+### Kuma Push-монитор (dead-man's-switch)
+
+В Uptime Kuma создать монитор типа **Push**, интервал 60 с, grace 5 мин.
+URL вида `http://uptime-kuma:3001/api/push/<token>` вписать в
+`WORKER_KUMA_PUSH_URL` в `.env` и перезапустить worker. Воркер шлёт heartbeat
+раз в 30 с; если упал — Kuma шлёт DOWN через `bark-bridge` → Bark.
+
+### Правила и ограничения
+
+- `WORKER_MAX_TASKS_PER_DAY=6`, `WORKER_TASK_TIMEOUT_SECONDS=1200`, WIP=1.
+- Кодовые задачи: `WORKER_CODE_ENABLED=0` по умолчанию; включать после проверки
+  preflight и пробной задачи.
+- Секреты в issue/комментариях блокируются пре-сканом; ответы редактируются.
+- Агенту запрещены банковские/клиентские/персональные данные и любые логины,
+  покупки, платежи; браузерных инструментов на VPS нет.
+- Тяжёлые сборки на сервере не запускать (1 vCPU / 2 ГБ); для них — домашний ПК.
+
+### Если что-то не так
+
+| Симптом | Что смотреть |
+|---|---|
+| задача вечно в `queue:ready` | `stack.sh worker logs`; токен, лимит квоты, доступ к GitHub API |
+| `queue:wip` и тишина | воркер перезапускался: при старте такие задачи уходят в `queue:blocked` |
+| `queue:blocked` с причиной | причина в комментарии; поправить и вернуть `queue:ready` |
+| нет heartbeat в Kuma | `WORKER_KUMA_PUSH_URL`, сеть `utilities-net`, логи worker |
+| агент не стартует | `docker logs worker-agent`; ключ `DEEPSEEK_API_KEY`, доступ к npm при сборке образа |
+
 ## 8. Проверки после установки
 
 ```bash

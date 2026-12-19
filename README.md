@@ -49,9 +49,11 @@ generated/                   сгенерированный фрагмент (в
 sites/index.html             лендинг со ссылками на сервисы
 stacks/kwork-agent/app/      код приложения (не в git: приносит deploy.sh)
 stacks/monitoring/bark-bridge/  webhook Uptime Kuma → Bark (stdlib, 13 тестов)
+stacks/worker/               фоновый воркер задач: GitHub Issues → DSH headless → результат
 scripts/                     network, stack, status, deploy, caddy-config,
                              preflight, bootstrap, smoke-net, diag-tls,
                              dozzle-auth, bark-setup, backup, backup-kuma, restore
+tests/                       юнит-тесты воркера (python3 -m unittest discover -s tests)
 docs/                        RUNBOOK, PLAN, SIZING, DR, BACKLOG, DEFINITION
 ```
 

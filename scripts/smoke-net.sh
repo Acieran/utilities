@@ -36,6 +36,10 @@ say "уведомления"
 check "свой Bark (позже)" "https://api.day.app/" "200"
 check "APNs (iOS-пуши)" "https://api.push.apple.com/" "405|403|200"
 
+say "воркер задач (GitHub Issues)"
+check "GitHub API" "https://api.github.com/" "200"
+check "npm registry (сборка DSH)" "https://registry.npmjs.org/" "200"
+
 say "опционально"
 check "DeepSeek API" "https://api.deepseek.com/" "200|401"
 check "Telegram (не требуется)" "https://api.telegram.org/" "200|302"
