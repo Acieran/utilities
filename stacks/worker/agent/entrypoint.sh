@@ -6,6 +6,8 @@ set -u
 
 JOBS_DIR="${JOBS_DIR:-/jobs}"
 TASK_TIMEOUT="${WORKER_TASK_TIMEOUT_SECONDS:-1200}"
+DSH_HOME="${DSH_HOME:-/home/agent/.dsh}"
+mkdir -p "${DSH_HOME}" 2>/dev/null || true
 
 while true; do
     for dir in "${JOBS_DIR}"/*/; do

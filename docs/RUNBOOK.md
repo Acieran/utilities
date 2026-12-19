@@ -355,7 +355,9 @@ Dozzle ему доверяет. Один пароль на всё, `users.yml` �
 Устройство: `worker` (Python-обёртка, GitHub-токен) и `worker-agent` (DSH
 headless, ключ модели) в одном стеке `stacks/worker`, общий том `/jobs`. У агента
 нет GitHub-токена, `gh` и доступа к `utilities-net` — только файлы задания.
-Версия DSH закреплена в `stacks/worker/agent/Dockerfile` (`0.3.0-rc.4`).
+Версия DSH закреплена в `stacks/worker/agent/Dockerfile` (`0.3.0-rc.4`); ей нужен
+Node `^24.22.3`, поэтому образ на `node:24-bookworm-slim`, а `/tmp` у агента
+смонтирован с `exec` (DSH кладёт туда нативный addon).
 
 ### GitHub-подготовка (один раз)
 

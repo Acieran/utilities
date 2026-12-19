@@ -67,6 +67,13 @@ else
     bash "${ROOT}/scripts/stack.sh" logs update
 fi
 
+if [[ -n "${WORKER_GH_TOKEN:-}" ]]; then
+    echo "--- worker"
+    bash "${ROOT}/scripts/stack.sh" worker update
+else
+    echo "--- worker: пропущено (нет WORKER_GH_TOKEN в .env)"
+fi
+
 say "ожидание health kwork-agent"
 for _ in $(seq 1 45); do
     status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' kwork-agent 2>/dev/null || echo missing)

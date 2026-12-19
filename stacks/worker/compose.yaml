@@ -60,15 +60,16 @@ services:
       HOME: /home/agent
     volumes:
       - worker-jobs:/jobs
+      - worker-agent-home:/home/agent
     networks: [worker]
     mem_limit: 550m
     cpus: 0.6
     pids_limit: 128
     read_only: true
     tmpfs:
-      - /tmp:size=128m
+      # exec нужен: DSH кладёт нативный addon в /tmp и dlopen'ит его.
+      - /tmp:size=128m,exec
       - /run:size=16m
-      - /home/agent:size=96m
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     logging: *default-logging
@@ -86,3 +87,5 @@ volumes:
     name: worker-jobs
   worker-repo:
     name: worker-repo
+  worker-agent-home:
+    name: worker-agent-home
