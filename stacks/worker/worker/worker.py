@@ -47,6 +47,10 @@ LABEL_TYPE_CODE = "type:code"
 
 MAX_COMMENT = 50_000
 MAX_BODY_IN_PROMPT = 20_000
+MAX_PROMPT_COMMENTS = 10
+MAX_COMMENT_CHARS = 3000
+# Скрытый маркер: по нему авто-продолжение отличает комментарии бота от слов пользователя.
+BOT_MARKER = "<!-- worker-bot -->"
 
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("github token", re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}")),
@@ -92,6 +96,7 @@ class Config:
     max_tasks_per_day: int
     task_timeout: int
     code_enabled: bool
+    auto_continue: bool
     dry_run: bool
     once: bool
     kuma_push_url: str
@@ -111,6 +116,7 @@ def load_config(args: argparse.Namespace) -> Config:
         max_tasks_per_day=_env_int("WORKER_MAX_TASKS_PER_DAY", 6),
         task_timeout=_env_int("WORKER_TASK_TIMEOUT_SECONDS", 1200),
         code_enabled=_env_bool("WORKER_CODE_ENABLED", False),
+        auto_continue=_env_bool("WORKER_AUTO_CONTINUE", True),
         dry_run=bool(args.dry_run) or _env_bool("WORKER_DRY_RUN", False),
         once=bool(args.once),
         kuma_push_url=_env("WORKER_KUMA_PUSH_URL"),
@@ -206,11 +212,23 @@ class GitHub:
     def wip_issues(self) -> list[dict[str, Any]]:
         return self._issues(LABEL_WIP)
 
-    def comments(self, number: int, limit: int = 5) -> list[dict[str, Any]]:
-        items = self._request(
-            "GET", f"/repos/{self.repo}/issues/{number}/comments?per_page={limit}"
-        ) or []
-        return items[-limit:]
+    def comments(
+        self, number: int, limit: int | None = None, max_pages: int = 10
+    ) -> list[dict[str, Any]]:
+        """Все комментарии issue (по возрастанию id), либо только последние limit."""
+        items: list[dict[str, Any]] = []
+        for page in range(1, max_pages + 1):
+            batch = self._request(
+                "GET",
+                f"/repos/{self.repo}/issues/{number}/comments"
+                f"?per_page=100&page={page}",
+            ) or []
+            items.extend(batch)
+            if len(batch) < 100:
+                break
+        if limit is not None:
+            return items[-limit:]
+        return items
 
     def add_label(self, number: int, label: str) -> None:
         self._request(
@@ -229,10 +247,14 @@ class GitHub:
             if "HTTP 404" not in str(exc):
                 raise
 
-    def comment(self, number: int, body: str) -> None:
-        self._request(
+    def comment(self, number: int, body: str) -> int:
+        data = self._request(
             "POST", f"/repos/{self.repo}/issues/{number}/comments", {"body": body}
         )
+        return int((data or {}).get("id") or 0)
+
+    def issues_with_label(self, label: str) -> list[dict[str, Any]]:
+        return self._issues(label)
 
     def create_pr(self, *, title: str, head: str, base: str, body: str) -> str:
         data = self._request(
@@ -267,6 +289,14 @@ CREATE TABLE IF NOT EXISTS quota (
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    issue           INTEGER PRIMARY KEY,
+    session_id      TEXT NOT NULL,
+    workspace       TEXT NOT NULL,
+    last_comment_id INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
 );
 """
 
@@ -327,6 +357,53 @@ class State:
         row = self.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         return str(row["value"]) if row else None
 
+    # --- сессии диалога ---------------------------------------------------
+    def session(self, issue: int) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM sessions WHERE issue=?", (issue,)).fetchone()
+        return dict(row) if row else None
+
+    def all_sessions(self) -> list[dict[str, Any]]:
+        return [dict(r) for r in self.conn.execute("SELECT * FROM sessions ORDER BY issue")]
+
+    def save_session(
+        self,
+        issue: int,
+        session_id: str,
+        workspace: str,
+        last_comment_id: int = 0,
+        *,
+        keep_cursor: bool = False,
+    ) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        if keep_cursor and self.session(issue):
+            self.conn.execute(
+                "UPDATE sessions SET session_id=?, workspace=?, updated_at=? WHERE issue=?",
+                (session_id, workspace, now, issue),
+            )
+        else:
+            self.conn.execute(
+                """INSERT INTO sessions(issue, session_id, workspace, last_comment_id, created_at, updated_at)
+                   VALUES(?,?,?,?,?,?)
+                   ON CONFLICT(issue) DO UPDATE SET
+                     session_id=excluded.session_id,
+                     workspace=excluded.workspace,
+                     last_comment_id=excluded.last_comment_id,
+                     updated_at=excluded.updated_at""",
+                (issue, session_id, workspace, int(last_comment_id), now, now),
+            )
+        self.conn.commit()
+
+    def set_cursor(self, issue: int, last_comment_id: int) -> None:
+        self.conn.execute(
+            "UPDATE sessions SET last_comment_id=?, updated_at=? WHERE issue=?",
+            (int(last_comment_id), datetime.now(timezone.utc).isoformat(), issue),
+        )
+        self.conn.commit()
+
+    def delete_session(self, issue: int) -> None:
+        self.conn.execute("DELETE FROM sessions WHERE issue=?", (issue,))
+        self.conn.commit()
+
 
 # ---------------------------------------------------------------------------
 # git и задания
@@ -385,8 +462,8 @@ def export_tree(repo_path: Path, dest: Path) -> None:
     archive.unlink(missing_ok=True)
 
 
-def finalize_code(cfg: Config, repo_path: Path, job_dir: Path, issue: int, run_id: str) -> tuple[str, str]:
-    """Коммит изменений из задания, push ветки и PR. Возвращает (branch, pr_url)."""
+def finalize_code(cfg: Config, repo_path: Path, workspace: Path, issue: int, run_id: str) -> tuple[str, str]:
+    """Коммит изменений из workspace, push ветки и PR. Возвращает (branch, pr_url)."""
     branch = f"task/{issue}-{run_id}"
     base = default_branch(repo_path)
     worktree = cfg.repo_dir / f"wt-{issue}-{run_id}"
@@ -395,7 +472,7 @@ def finalize_code(cfg: Config, repo_path: Path, job_dir: Path, issue: int, run_i
     run_git(["-C", str(repo_path), "worktree", "add", "--detach", str(worktree), f"origin/{base}"])
     try:
         subprocess.run(
-            ["rsync", "-a", "--delete", "--exclude", ".git", f"{job_dir / 'repo'}/", f"{worktree}/"],
+            ["rsync", "-a", "--delete", "--exclude", ".git", f"{workspace}/", f"{worktree}/"],
             check=True,
         )
         run_git(["-C", str(worktree), "add", "-A"])
@@ -444,6 +521,23 @@ def finalize_code(cfg: Config, repo_path: Path, job_dir: Path, issue: int, run_i
     return branch, pr_url
 
 
+def is_bot_comment(item: dict[str, Any]) -> bool:
+    return BOT_MARKER in (item.get("body") or "")
+
+
+def user_comments(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [item for item in items if not is_bot_comment(item)]
+
+
+def _format_comments(items: list[dict[str, Any]]) -> list[str]:
+    out: list[str] = []
+    for item in items[-MAX_PROMPT_COMMENTS:]:
+        login = item.get("user", {}).get("login", "?")
+        body = (item.get("body") or "")[:MAX_COMMENT_CHARS]
+        out.append(f"- {login}: {body}")
+    return out
+
+
 def build_prompt(issue: dict[str, Any], rules: str, comments: list[dict[str, Any]], code: bool) -> str:
     labels = ", ".join(lab["name"] for lab in issue.get("labels", []))
     body = (issue.get("body") or "")[:MAX_BODY_IN_PROMPT]
@@ -454,15 +548,81 @@ def build_prompt(issue: dict[str, Any], rules: str, comments: list[dict[str, Any
         "## Описание",
         body or "(пусто)",
     ]
-    if comments:
+    visible = user_comments(comments)
+    if visible:
         parts += ["", "## Комментарии к задаче"]
-        for item in comments[-5:]:
-            parts += [f"- {item.get('user', {}).get('login', '?')}: {(item.get('body') or '')[:3000]}"]
+        parts += _format_comments(visible)
     parts += ["", "## Правила", rules]
     parts += [
         "",
         "## Рабочий каталог",
-        "Файлы репозитория (если это кодовая задача) лежат в ./repo относительно текущего каталога."
+        "Файлы репозитория (если это кодовая задача) лежат в текущем рабочем каталоге."
+        if code
+        else "Это не кодовая задача: верни результат текстом в финальном сообщении.",
+    ]
+    return "\n".join(parts)[:60_000]
+
+
+def build_followup_prompt(
+    issue: dict[str, Any], comments: list[dict[str, Any]], code: bool
+) -> str:
+    """Промпт продолжения: история уже в DSH-сеансе, сюда — только новое."""
+    title = issue.get("title", "")
+    body = (issue.get("body") or "")[:MAX_BODY_IN_PROMPT]
+    comments = user_comments(comments)
+    parts = [
+        f"# Продолжение задачи #{issue.get('number')}: {title}",
+        "",
+        "## Текущее описание issue",
+        body or "(пусто)",
+    ]
+    if comments:
+        parts += ["", "## Новые сообщения пользователя"]
+        parts += _format_comments(comments)
+    else:
+        parts += [
+            "",
+            "Новых комментариев нет, но задача возвращена в работу: продолжай с учётом",
+            "текущего описания и истории этого диалога.",
+        ]
+    parts += [
+        "",
+        "Это продолжение одного диалога: предыдущие сообщения и ответы уже есть в",
+        "истории сеанса. Ответь на новые сообщения, не пересказывай старые ответы",
+        "без необходимости.",
+        "",
+        "## Рабочий каталог",
+        "Файлы репозитория обновлены из main и лежат в текущем рабочем каталоге."
+        if code
+        else "Это не кодовая задача: верни результат текстом в финальном сообщении.",
+    ]
+    return "\n".join(parts)[:60_000]
+
+
+def build_restore_prompt(
+    issue: dict[str, Any], rules: str, comments: list[dict[str, Any]], code: bool
+) -> str:
+    """Если старый DSH-сеанс потерян: восстановить контекст из issue."""
+    body = (issue.get("body") or "")[:MAX_BODY_IN_PROMPT]
+    parts = [
+        f"# Задача #{issue.get('number')}: {issue.get('title', '')}",
+        "",
+        "Предыдущий сеанс диалога недоступен; восстанови контекст по issue.",
+        "",
+        "## Описание",
+        body or "(пусто)",
+    ]
+    if comments:
+        parts += ["", "## Последние сообщения"]
+        for item in comments[-MAX_PROMPT_COMMENTS:]:
+            login = item.get("user", {}).get("login", "?")
+            text = (item.get("body") or "").replace(BOT_MARKER, "")[:MAX_COMMENT_CHARS]
+            parts.append(f"- {login}: {text}")
+    parts += ["", "## Правила", rules]
+    parts += [
+        "",
+        "## Рабочий каталог",
+        "Файлы репозитория (если это кодовая задача) лежат в текущем рабочем каталоге."
         if code
         else "Это не кодовая задача: верни результат текстом в финальном сообщении.",
     ]
@@ -559,25 +719,33 @@ class Worker:
 
     # --- служебное -------------------------------------------------------
 
-    def comment(self, number: int, body: str) -> None:
+    def comment(self, number: int, body: str) -> int:
         text = redact(body, (self.cfg.token,))
-        self.gh.comment(number, text[:MAX_COMMENT])
+        limit = max(0, MAX_COMMENT - len(BOT_MARKER) - 2)
+        marked = f"{text[:limit]}\n\n{BOT_MARKER}"
+        return self.gh.comment(number, marked)
 
     def block(self, number: int, reason: str) -> None:
-        for label in (LABEL_WIP, LABEL_READY):
+        for label in (LABEL_WIP, LABEL_READY, LABEL_DONE):
             self.gh.remove_label(number, label)
         self.gh.add_label(number, LABEL_BLOCKED)
+        if self.state.session(number):
+            hint = (
+                f"Напиши уточнение комментарием или верни метку `{LABEL_READY}` — "
+                "продолжу тот же диалог."
+            )
+        else:
+            hint = f"Верни метку `{LABEL_READY}`, когда исправишь/уточнишь задачу."
         self.comment(
             number,
-            f"⚠️ Задача не выполнена: {reason}\n\n"
-            f"Верни метку `{LABEL_READY}`, когда исправишь/уточнишь задачу.",
+            f"⚠️ Задача не выполнена: {reason}\n\n{hint}",
         )
         self.state.finish(number, "blocked")
         send_bark(self.cfg, f"worker: #{number} blocked", reason)
         log.warning("issue #%s blocked: %s", number, reason)
 
     def reconcile(self) -> None:
-        """После рестарта: всё, что висит в wip, вернуть в blocked."""
+        """После рестарта: wip -> blocked, незавершённые job-каталоги отменить."""
         try:
             wip = self.gh.wip_issues()
         except GitHubError as exc:
@@ -591,6 +759,100 @@ class Worker:
                 log.error("reconcile #%s: %s", number, exc)
         for row in self.state.running():
             self.state.finish(int(row["issue"]), "blocked")
+        runs_dir = self.cfg.jobs_dir / "runs"
+        if runs_dir.exists():
+            for job in runs_dir.iterdir():
+                if job.is_dir() and (job / "task.md").exists() and not (job / "done").exists():
+                    try:
+                        (job / "cancel").write_text("worker restart", encoding="utf-8")
+                    except OSError:
+                        pass
+
+    # --- сессии ----------------------------------------------------------
+
+    def _comments(self, number: int) -> list[dict[str, Any]]:
+        items = self.gh.comments(number)
+        items.sort(key=lambda item: int(item.get("id") or 0))
+        return items
+
+    @staticmethod
+    def _cursor(items: list[dict[str, Any]]) -> int:
+        return max((int(item.get("id") or 0) for item in items), default=0)
+
+    @staticmethod
+    def _session_missing(job_dir: Path) -> bool:
+        parts = []
+        for name in ("error.log", "events.jsonl"):
+            path = job_dir / name
+            if path.exists():
+                parts.append(path.read_text(encoding="utf-8", errors="replace"))
+        low = "\n".join(parts).lower()
+        return any(
+            needle in low
+            for needle in (
+                "does not exist",
+                "not resumable",
+                "cannot be adopted",
+                "was recorded in",
+                "cannot be driven",
+                "is live in this process",
+                "agent preset",
+                "session id",
+            )
+        )
+
+    def _read_session_id(self, job_dir: Path) -> str:
+        path = job_dir / "session_id"
+        if not path.exists():
+            return ""
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+
+    def _store_session(
+        self, number: int, session_id: str, workspace: Path, cursor: int
+    ) -> None:
+        if not session_id:
+            return
+        self.state.save_session(number, session_id, str(workspace), cursor)
+
+    def _find_followup(self) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]] | None:
+        """Новый пользовательский комментарий в issue с сохранённой сессией."""
+        if not self.cfg.auto_continue:
+            return None
+        seen: set[int] = set()
+        candidates: list[tuple[int, dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]] = []
+        for label in (LABEL_DONE, LABEL_BLOCKED):
+            try:
+                issues = self.gh.issues_with_label(label)
+            except GitHubError as exc:
+                log.warning("followup: %s", exc)
+                continue
+            for issue in issues:
+                number = int(issue["number"])
+                if number in seen:
+                    continue
+                seen.add(number)
+                labels = {lab["name"] for lab in issue.get("labels", [])}
+                if labels & {LABEL_READY, LABEL_WIP, LABEL_MANUAL, LABEL_NEEDS_BROWSER}:
+                    continue
+                if LABEL_TYPE_CODE in labels and not self.cfg.code_enabled:
+                    continue
+                session = self.state.session(number)
+                if not session:
+                    continue
+                all_items = self._comments(number)
+                new_items = [
+                    item
+                    for item in user_comments(all_items)
+                    if int(item.get("id") or 0) > int(session["last_comment_id"])
+                ]
+                if not new_items:
+                    continue
+                first_id = min(int(item.get("id") or 0) for item in new_items)
+                candidates.append((first_id, issue, new_items, all_items, session))
+        if not candidates:
+            return None
+        _, issue, new_items, all_items, session = min(candidates, key=lambda c: c[0])
+        return issue, new_items, all_items, session
 
     # --- цикл ------------------------------------------------------------
 
@@ -606,20 +868,51 @@ class Worker:
             return False
 
         issues = self.gh.ready_issues()
-        if not issues:
-            return False
-        issue = issues[0]
+        if issues:
+            return self._process(issues[0], mode="ready")
+
+        found = self._find_followup()
+        if found:
+            issue, new_items, all_items, session = found
+            return self._process(
+                issue,
+                mode="followup",
+                all_comments=all_items,
+                session=session,
+            )
+        return False
+
+    def _process(
+        self,
+        issue: dict[str, Any],
+        *,
+        mode: str,
+        all_comments: list[dict[str, Any]] | None = None,
+        session: dict[str, Any] | None = None,
+    ) -> bool:
         number = int(issue["number"])
         title = str(issue.get("title") or "")
         labels = {lab["name"] for lab in issue.get("labels", [])}
+        code = LABEL_TYPE_CODE in labels
+        today = datetime.now(timezone.utc).date().isoformat()
 
         if self.cfg.dry_run:
-            log.info("[dry-run] взял бы #%s: %s (метки: %s)", number, title, ", ".join(sorted(labels)))
+            if mode == "followup":
+                log.info("[dry-run] продолжил бы #%s: %s", number, title)
+            else:
+                log.info(
+                    "[dry-run] взял бы #%s: %s (метки: %s)",
+                    number,
+                    title,
+                    ", ".join(sorted(labels)),
+                )
             return False
+
         if LABEL_NEEDS_BROWSER in labels:
-            # Браузерные задачи не для VPS: переводим в ручную очередь.
+            if mode == "followup":
+                return False
             self.gh.add_label(number, LABEL_MANUAL)
-            for label in (LABEL_READY, LABEL_WIP):
+            for label in (LABEL_READY, LABEL_WIP, LABEL_DONE, LABEL_BLOCKED):
                 self.gh.remove_label(number, label)
             self.comment(
                 number,
@@ -627,100 +920,208 @@ class Worker:
                 "Метка `queue:manual`.",
             )
             return False
-        if LABEL_TYPE_CODE in labels and not self.cfg.code_enabled:
+        if code and not self.cfg.code_enabled:
+            if mode == "followup":
+                return False
+            for label in (LABEL_READY, LABEL_WIP, LABEL_DONE):
+                self.gh.remove_label(number, label)
             self.gh.add_label(number, LABEL_BLOCKED)
-            self.gh.remove_label(number, LABEL_READY)
             self.comment(number, "⚠️ Кодовые задачи выключены (`WORKER_CODE_ENABLED=0`).")
             return False
+
+        all_items = all_comments if all_comments is not None else self._comments(number)
+        all_items = sorted(all_items, key=lambda item: int(item.get("id") or 0))
+        cursor_now = self._cursor(all_items)
+        session = session if session is not None else self.state.session(number)
+
         secret = find_secret(title + "\n" + (issue.get("body") or ""))
         if secret:
-            self.gh.add_label(number, LABEL_BLOCKED)
-            self.gh.remove_label(number, LABEL_READY)
-            self.comment(number, f"⚠️ В задаче похоже на секрет ({secret}). Убери его и верни `{LABEL_READY}`.")
+            if session:
+                self.state.set_cursor(
+                    number, max(int(session["last_comment_id"]), cursor_now)
+                )
+            self.block(
+                number,
+                f"в задаче похоже на секрет ({secret}). Убери его и верни `{LABEL_READY}`.",
+            )
             return False
+
+        rules = self.rules_path.read_text(encoding="utf-8") if self.rules_path.exists() else ""
+        if session:
+            send = [
+                item
+                for item in user_comments(all_items)
+                if int(item.get("id") or 0) > int(session["last_comment_id"])
+            ]
+            comment_secret = find_secret(
+                "\n".join((item.get("body") or "") for item in send)
+            )
+            if comment_secret:
+                self.state.set_cursor(
+                    number, max(int(session["last_comment_id"]), cursor_now)
+                )
+                self.block(
+                    number,
+                    f"в комментариях похоже на секрет ({comment_secret}). "
+                    "Убери его и напиши снова.",
+                )
+                return False
+            prompt = build_followup_prompt(issue, send, code)
+            session_id = str(session["session_id"])
+            workspace = Path(session["workspace"])
+            is_resume = True
+            base_cursor = max(int(session["last_comment_id"]), cursor_now)
+        else:
+            visible = user_comments(all_items)
+            comment_secret = find_secret(
+                "\n".join((item.get("body") or "") for item in visible)
+            )
+            if comment_secret:
+                self.block(
+                    number,
+                    f"в комментариях похоже на секрет ({comment_secret}). "
+                    f"Убери его и верни `{LABEL_READY}`.",
+                )
+                return False
+            prompt = build_prompt(issue, rules, all_items, code)
+            session_id = ""
+            workspace = self.cfg.jobs_dir / "sessions" / str(number) / "workspace"
+            is_resume = False
+            base_cursor = cursor_now
 
         run_id = "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
         branch = f"task/{number}-{run_id}"
         lease = datetime.fromtimestamp(
             time.time() + self.cfg.task_timeout + 300, tz=timezone.utc
         ).isoformat()
-
-        # Сначала фиксируем намерение локально, потом метки.
-        self.state.start(number, run_id, branch, lease)
-        self.state.quota_add(today)
-        self.gh.add_label(number, LABEL_WIP)
-        self.gh.remove_label(number, LABEL_READY)
-        self.comment(
-            number,
-            f"🤖 Взял в работу: run `{run_id}`, таймаут {self.cfg.task_timeout // 60} мин. "
-            "Результат появится здесь.",
-        )
-
-        job_dir = self.cfg.jobs_dir / f"{number}-{run_id}"
+        job_dir: Path | None = None
         try:
-            job_dir.mkdir(parents=True, exist_ok=True)
-            if job_dir.exists():
-                for child in job_dir.iterdir():
-                    if child.is_dir():
-                        shutil.rmtree(child)
-                    else:
-                        child.unlink()
-            comments = self.gh.comments(number)
-            comment_text = "\n".join((item.get("body") or "") for item in comments)
-            comment_secret = find_secret(comment_text)
-            if comment_secret:
-                self.block(number, f"в комментариях похоже на секрет ({comment_secret})")
-                return True
-            rules = self.rules_path.read_text(encoding="utf-8") if self.rules_path.exists() else ""
-            prompt = build_prompt(issue, rules, comments, code=LABEL_TYPE_CODE in labels)
-            (job_dir / "task.md").write_text(prompt, encoding="utf-8")
-
-            if LABEL_TYPE_CODE in labels:
+            workspace.mkdir(parents=True, exist_ok=True)
+            if code:
                 repo_path = ensure_repo(self.cfg)
-                export_tree(repo_path, job_dir / "repo")
+                export_tree(repo_path, workspace)
 
-            ok, code = wait_for_job(job_dir, self.cfg.task_timeout)
-            if not ok:
-                self.block(number, f"таймаут {self.cfg.task_timeout // 60} мин")
+            self.state.start(number, run_id, branch, lease)
+            self.state.quota_add(today)
+            for label in (LABEL_READY, LABEL_DONE, LABEL_BLOCKED):
+                self.gh.remove_label(number, label)
+            self.gh.add_label(number, LABEL_WIP)
+            self.comment(
+                number,
+                f"🤖 {'Продолжаю диалог' if is_resume else 'Взял в работу'}: "
+                f"run `{run_id}`, таймаут {self.cfg.task_timeout // 60} мин. "
+                "Результат появится здесь.",
+            )
+            if session:
+                self.state.set_cursor(number, base_cursor)
+
+            attempt = 0
+            while True:
+                job_dir = (
+                    self.cfg.jobs_dir / "runs" / f"{number}-{run_id}"
+                    if attempt == 0
+                    else self.cfg.jobs_dir / "runs" / f"{number}-{run_id}-r{attempt}"
+                )
+                job_dir.mkdir(parents=True, exist_ok=True)
+                (job_dir / "task.md").write_text(prompt, encoding="utf-8")
+                (job_dir / "workspace").write_text(str(workspace), encoding="utf-8")
+                (job_dir / "session_id").write_text(session_id, encoding="utf-8")
+
+                ok, exit_code = wait_for_job(job_dir, self.cfg.task_timeout)
+                agent_session_id = self._read_session_id(job_dir)
+                if ok and exit_code == 0:
+                    break
+
+                if (
+                    is_resume
+                    and attempt == 0
+                    and self._session_missing(job_dir)
+                ):
+                    log.warning(
+                        "issue #%s: сессия %s недоступна, перезапускаю с новым сеансом",
+                        number,
+                        session_id,
+                    )
+                    self.state.delete_session(number)
+                    is_resume = False
+                    session_id = ""
+                    prompt = build_restore_prompt(issue, rules, all_items, code)
+                    shutil.rmtree(job_dir, ignore_errors=True)
+                    job_dir = None
+                    attempt += 1
+                    continue
+
+                if agent_session_id:
+                    self._store_session(number, agent_session_id, workspace, base_cursor)
+                if not ok:
+                    self.block(number, f"таймаут {self.cfg.task_timeout // 60} мин")
+                else:
+                    tail = redact(read_job_output(job_dir), (self.cfg.token,))[:1500]
+                    self.block(
+                        number,
+                        f"агент завершился с кодом {exit_code}. Хвост вывода:\n\n{tail}",
+                    )
                 return True
-            if code != 0:
-                tail = redact(read_job_output(job_dir), (self.cfg.token,))[:1500]
-                self.block(number, f"агент завершился с кодом {code}. Хвост вывода:\n\n{tail}")
-                return True
+
+            final_session_id = agent_session_id or session_id
+            if final_session_id:
+                if session or not is_resume:
+                    self.state.save_session(
+                        number, final_session_id, str(workspace), base_cursor
+                    )
+                else:
+                    self.state.set_cursor(number, base_cursor)
+            else:
+                log.warning("issue #%s: DSH не вернул session id — диалог не сохранится", number)
+                if session:
+                    self.state.set_cursor(number, base_cursor)
 
             result = redact(read_job_output(job_dir), (self.cfg.token,))
-            if LABEL_TYPE_CODE in labels:
+            if code:
                 repo_path = ensure_repo(self.cfg)
                 try:
                     branch_name, pr_url = finalize_code(
-                        self.cfg, repo_path, job_dir, number, run_id
+                        self.cfg, repo_path, workspace, number, run_id
                     )
                 except Exception as exc:  # noqa: BLE001 - любая ошибка git -> blocked
                     self.block(number, redact(str(exc), (self.cfg.token,))[:500])
                     return True
                 self.comment(number, f"✅ PR: {pr_url}\n\n{result}")
-                for label in (LABEL_WIP, LABEL_READY):
+                for label in (LABEL_WIP, LABEL_READY, LABEL_BLOCKED):
                     self.gh.remove_label(number, label)
                 self.gh.add_label(number, LABEL_DONE)
                 self.state.finish(number, "done", pr_url)
                 send_bark(self.cfg, f"worker: #{number} готов", f"PR: {pr_url}")
-                log.info("issue #%s done -> %s", number, pr_url)
+                log.info(
+                    "issue #%s done -> %s (session %s)",
+                    number,
+                    pr_url,
+                    final_session_id or "none",
+                )
             else:
                 self.comment(number, result)
-                for label in (LABEL_WIP, LABEL_READY):
+                for label in (LABEL_WIP, LABEL_READY, LABEL_BLOCKED):
                     self.gh.remove_label(number, label)
                 self.gh.add_label(number, LABEL_DONE)
                 self.state.finish(number, "done")
                 send_bark(self.cfg, f"worker: #{number} готов", title)
-                log.info("issue #%s done", number)
+                log.info(
+                    "issue #%s done (session %s)",
+                    number,
+                    final_session_id or "none",
+                )
         except Exception as exc:  # noqa: BLE001 - воркер не должен падать от одной задачи
             log.exception("ошибка обработки #%s", number)
             try:
-                self.block(number, redact(f"{type(exc).__name__}: {exc}", (self.cfg.token,))[:500])
+                self.block(
+                    number,
+                    redact(f"{type(exc).__name__}: {exc}", (self.cfg.token,))[:500],
+                )
             except Exception:  # noqa: BLE001
                 log.exception("не смог пометить #%s как blocked", number)
         finally:
-            shutil.rmtree(job_dir, ignore_errors=True)
+            if job_dir is not None:
+                shutil.rmtree(job_dir, ignore_errors=True)
         return True
 
 

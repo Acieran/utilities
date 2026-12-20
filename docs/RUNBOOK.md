@@ -355,6 +355,15 @@ Dozzle ему доверяет. Один пароль на всё, `users.yml` �
 Устройство: `worker` (Python-обёртка, GitHub-токен) и `worker-agent` (DSH
 headless, ключ модели) в одном стеке `stacks/worker`, общий том `/jobs`. У агента
 нет GitHub-токена, `gh` и доступа к `utilities-net` — только файлы задания.
+
+Диалог: один issue = один DSH-сеанс. Первый запуск создаёт сеанс через
+`dsh --profile headless --json` (session id сохраняется в state), следующие ходы
+идут с `--session-id` из стабильного workspace `/jobs/sessions/<issue>/workspace`.
+После ответа достаточно написать комментарий в issue — при `WORKER_AUTO_CONTINUE=1`
+воркер сам продолжит диалог (метки `queue:done`/`queue:blocked` не требуют
+перевыставления); ручной `queue:ready` тоже продолжает тот же сеанс. Внутри
+issue ответы публикуются комментариями; у комментариев бота скрытый маркер,
+поэтому они не запускают новый ход.
 Версия DSH закреплена в `stacks/worker/agent/Dockerfile` (`0.3.0-rc.4`); ей нужен
 Node `^24.22.3`, поэтому образ на `node:24-bookworm-slim`, а `/tmp` у агента
 смонтирован с `exec` (DSH кладёт туда нативный addon).
@@ -384,8 +393,15 @@ docker exec worker python -u /app/worker.py --once --dry-run
 
 Проверка: создать issue с меткой `queue:ready`; в течение пары минут должны
 появиться `queue:wip`, комментарий «взял в работу», затем результат и
-`queue:done`. Для кода: `type:code` + `WORKER_CODE_ENABLED=1` в `.env`, затем
+`queue:done`. Затем написать уточнение комментарием (без меток) — должен
+прийти ответ в том же диалоге. Если сессия потеряна, воркер один раз
+перезапускает её с новым сеансом и восстанавливает контекст из issue.
+Для кода: `type:code` + `WORKER_CODE_ENABLED=1` в `.env`, затем
 `./scripts/stack.sh worker update`.
+
+Сессии и workspace лежат в томах `worker-agent-home` и `worker-jobs`; не удаляй
+их, если хочешь сохранить историю. Закрытие issue останавливает авто-продолжение.
+Каждый ход диалога расходует дневную квоту (`WORKER_MAX_TASKS_PER_DAY`).
 
 ### Kuma Push-монитор (dead-man's-switch)
 
@@ -396,7 +412,9 @@ URL вида `http://uptime-kuma:3001/api/push/<token>` вписать в
 
 ### Правила и ограничения
 
-- `WORKER_MAX_TASKS_PER_DAY=6`, `WORKER_TASK_TIMEOUT_SECONDS=1200`, WIP=1.
+- `WORKER_MAX_TASKS_PER_DAY=6`, `WORKER_TASK_TIMEOUT_SECONDS=1200`, WIP=1;
+  авто-продолжение по комментарию включается `WORKER_AUTO_CONTINUE=1` (по
+  умолчанию), отключается `0`.
 - Кодовые задачи: `WORKER_CODE_ENABLED=0` по умолчанию; включать после проверки
   preflight и пробной задачи.
 - Секреты в issue/комментариях блокируются пре-сканом; ответы редактируются.
@@ -410,7 +428,9 @@ URL вида `http://uptime-kuma:3001/api/push/<token>` вписать в
 |---|---|
 | задача вечно в `queue:ready` | `stack.sh worker logs`; токен, лимит квоты, доступ к GitHub API |
 | `queue:wip` и тишина | воркер перезапускался: при старте такие задачи уходят в `queue:blocked` |
-| `queue:blocked` с причиной | причина в комментарии; поправить и вернуть `queue:ready` |
+| `queue:blocked` с причиной | причина в комментарии; написать уточнение или вернуть `queue:ready` (сессия сохраняется) |
+| новый комментарий не вызывает ответ | `WORKER_AUTO_CONTINUE=1` в `.env`; issue открыт; метка не `queue:manual`/`needs:browser`; `docker logs worker` |
+| диалог сбрасывается | сессия/`worker-agent-home` не удалены? в логах ищи `session ... недоступна` / `новый сеанс` |
 | нет heartbeat в Kuma | `WORKER_KUMA_PUSH_URL`, сеть `utilities-net`, логи worker |
 | агент не стартует | `docker logs worker-agent`; ключ `DEEPSEEK_API_KEY`, доступ к npm при сборке образа |
 

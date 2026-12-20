@@ -10,7 +10,7 @@ DSH_HOME="${DSH_HOME:-/home/agent/.dsh}"
 mkdir -p "${DSH_HOME}" 2>/dev/null || true
 
 while true; do
-    for dir in "${JOBS_DIR}"/*/; do
+    for dir in "${JOBS_DIR}/runs"/*/; do
         [ -d "${dir}" ] || continue
         [ -f "${dir}/task.md" ] || continue
         [ -f "${dir}/done" ] && continue
@@ -20,16 +20,9 @@ while true; do
             continue
         fi
 
-        workdir="${dir}repo"
-        [ -d "${workdir}" ] || workdir="${dir}"
-        cd "${workdir}" || continue
-
-        prompt="$(cat "${dir}/task.md")"
-        timeout "${TASK_TIMEOUT}" dsh --profile headless "${prompt}" \
-            > "${dir}/result.md" 2> "${dir}/error.log"
-        code=$?
-        echo "${code}" > "${dir}/exit_code"
-        : > "${dir}/done"
+        # runner.py сам делает cd в workspace, следит за таймаутом,
+        # разбирает --json и сохраняет session_id для продолжения диалога.
+        python3 /app/runner.py "${dir}" || true
         cd / || true
     done
     sleep 2

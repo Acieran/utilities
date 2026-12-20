@@ -26,7 +26,8 @@ RUN useradd -u 10001 -m -s /bin/bash agent \
     && chown -R 10001:10001 /app /home/agent
 
 COPY entrypoint.sh /app/entrypoint.sh
-RUN chmod 755 /app/entrypoint.sh
+COPY runner.py /app/runner.py
+RUN chmod 755 /app/entrypoint.sh /app/runner.py
 
 ENV HOME=/home/agent \
     DSH_HOME=/home/agent/.dsh
